@@ -13,6 +13,7 @@ export default function KidsPage() {
       breadcrumb={[{ label: 'Kids', href: '/kids' }]}
       description="Our kids' collection is coming soon. In the meantime, explore our women's collection."
       products={products.filter((p) => p.gender === 'kids')}
+      catalogFilter="kids"
     />
   );
 }

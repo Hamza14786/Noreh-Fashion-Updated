@@ -4,13 +4,15 @@ import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { Search, X, TrendingUp, Clock } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
-import { searchProducts, popularSearches, products } from '@/lib/products';
+import { popularSearches, products } from '@/lib/products';
+import type { Product } from '@/lib/types';
 import { categories } from '@/lib/categories';
 
 export function SearchModal() {
   const { isSearchOpen, closeSearch } = useStore();
   const [query, setQuery] = useState('');
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [storeProducts, setStoreProducts] = useState<Product[]>(products);
 
   useEffect(() => {
     try {
@@ -19,6 +21,13 @@ export function SearchModal() {
     } catch {
       // ignore
     }
+  }, []);
+
+  useEffect(() => {
+    fetch('/api/products')
+      .then((response) => response.ok ? response.json() : null)
+      .then((items: Product[] | null) => { if (Array.isArray(items)) setStoreProducts(items); })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -39,12 +48,18 @@ export function SearchModal() {
 
   const results = useMemo(() => {
     if (!query.trim()) return [];
-    return searchProducts(query).slice(0, 6);
-  }, [query]);
+    const searchTerm = query.toLowerCase().trim();
+    return storeProducts.filter((product) =>
+      product.name.toLowerCase().includes(searchTerm) ||
+      product.description.toLowerCase().includes(searchTerm) ||
+      product.category.toLowerCase().includes(searchTerm) ||
+      product.tags.some((tag) => tag.toLowerCase().includes(searchTerm))
+    ).slice(0, 6);
+  }, [query, storeProducts]);
 
   const trendingProducts = useMemo(
-    () => products.filter((p) => p.isBestSeller).slice(0, 4),
-    []
+    () => storeProducts.filter((p) => p.isBestSeller).slice(0, 4),
+    [storeProducts]
   );
 
   const saveSearch = (term: string) => {

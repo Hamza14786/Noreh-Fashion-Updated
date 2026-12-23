@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Lock, Truck, Check, ArrowLeft } from 'lucide-react';
+import { Lock, Truck, Check, ArrowLeft, Copy } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -25,13 +25,15 @@ async function readJsonResponse(response: Response): Promise<unknown> {
 export default function CheckoutPage() {
   const { cart, clearCart } = useStore();
   const [deliveryMethod, setDeliveryMethod] = useState<'standard' | 'express'>('standard');
-  const paymentMethod = 'cod' as const;
+  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'easypaisa' | 'jazzcash'>('cod');
+  const [paymentOptions, setPaymentOptions] = useState<{ method: 'easypaisa' | 'jazzcash'; account_number: string; enabled: boolean }[]>([]);
   const [placed, setPlaced] = useState(false);
   const [orderNumber, setOrderNumber] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const checkoutKey = useRef<{ fingerprint:string; key:string } | null>(null);
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [catalogReady, setCatalogReady] = useState(false);
+  const [copyDone, setCopyDone] = useState(false);
 
   useEffect(() => {
     fetch('/api/products').then(async response => {
@@ -42,6 +44,8 @@ export default function CheckoutPage() {
       setCatalogReady(true);
     }).catch(() => setCatalogReady(false));
   }, []);
+
+  useEffect(() => { fetch('/api/payment-settings').then(response => response.ok ? response.json() : []).then(value => setPaymentOptions(Array.isArray(value) ? value : [])).catch(() => setPaymentOptions([])); }, []);
 
   const priceFor = (productId:string, fallback:number, salePrice?:number) => {
     const product = catalog.find(item => item.id === productId);
@@ -66,25 +70,42 @@ export default function CheckoutPage() {
         customer: { name: form.get('name'), email: form.get('email'), phone: form.get('phone') },
         shipping: { address: form.get('address'), city: form.get('city'), postal: form.get('postal'), country: form.get('country') },
         deliveryMethod, paymentMethod,
+        ...(paymentMethod !== 'cod' ? { payment: { transactionId: form.get('transactionId'), senderPhone: form.get('senderPhone'), transferredAt: new Date(String(form.get('transferredAt'))).toISOString(), transferAmount: Number(form.get('transferAmount')) } } : {}),
         items: cart.map(item => ({ productId: item.productId, quantity: item.quantity, expectedUnitPrice:priceFor(item.productId,item.price,item.salePrice), size: item.size, color: item.color })),
       };
       // Keep the retry key stable if a customer edits address/payment after a response timeout.
-      const fingerprint = JSON.stringify(payload.items.map(item=>[item.productId,item.quantity,item.size,item.color]));
+      const fingerprint = JSON.stringify([payload.items.map(item=>[item.productId,item.quantity,item.size,item.color]), paymentMethod, paymentMethod === 'cod' ? '' : form.get('transactionId')]);
       let retry = checkoutKey.current;
       try { retry = JSON.parse(sessionStorage.getItem('noreh-checkout-retry') || 'null') || retry; } catch {}
       if (retry?.fingerprint !== fingerprint) retry = { fingerprint, key: crypto.randomUUID() };
       checkoutKey.current = retry;
       try { sessionStorage.setItem('noreh-checkout-retry', JSON.stringify(retry)); } catch {}
-      const response = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, idempotencyKey: retry.key }) });
+      let response: Response;
+      if (paymentMethod === 'cod') response = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, idempotencyKey: retry.key }) });
+      else {
+        const submission = new FormData();
+        submission.set('order', JSON.stringify({ ...payload, idempotencyKey: retry.key }));
+        const image = form.get('screenshot');
+        if (image instanceof File) submission.set('screenshot', image);
+        response = await fetch('/api/checkout', { method: 'POST', body: submission });
+      }
       const parsed = await readJsonResponse(response);
-      const result = parsed && typeof parsed === 'object' ? parsed as { error?: string; orderNumber?: string } : {};
+      const responseBody = parsed && typeof parsed === 'object' ? parsed : {};
+      const error = 'error' in responseBody && typeof responseBody.error === 'string' ? responseBody.error : undefined;
+      const responseOrderNumber = 'orderNumber' in responseBody && typeof responseBody.orderNumber === 'string'
+        ? responseBody.orderNumber
+        : undefined;
       if (!response.ok) {
-        if(response.status===409&&String(result.error||'').includes('price changed')) fetch('/api/products').then(r=>r.ok?r.json():null).then(items=>{if(items)setCatalog(items)}).catch(()=>{});
-        toast.error(result.error || 'Could not place order'); return;
+        if(response.status===409&&String(error||'').includes('price changed')) fetch('/api/products').then(r=>r.ok?r.json():null).then(items=>{if(items)setCatalog(items)}).catch(()=>{});
+        toast.error(error || 'Could not place order'); return;
+      }
+      if (!responseOrderNumber) {
+        toast.error('The order response did not include an order number. Please retry or contact support.');
+        return;
       }
       try { sessionStorage.removeItem('noreh-checkout-retry'); } catch {}
       checkoutKey.current = null;
-      setOrderNumber(result.orderNumber); setPlaced(true); clearCart(); toast.success('Order placed successfully!');
+      setOrderNumber(responseOrderNumber); setPlaced(true); clearCart(); toast.success('Order placed successfully!');
     } catch { toast.error('Could not reach the store. Please try again.'); }
     finally { setSubmitting(false); }
   };
@@ -228,13 +249,18 @@ export default function CheckoutPage() {
           {/* Payment */}
           <section>
             <h2 className="font-display text-xl mb-4">Payment Method</h2>
-            <div className="flex items-center gap-3 p-4 border border-foreground bg-secondary/50 rounded-sm">
-              <Truck className="h-5 w-5 text-muted-foreground" />
-              <div>
-                <p className="text-sm font-medium">Cash on Delivery</p>
-                <p className="text-xs text-muted-foreground">Pay in cash when your order arrives.</p>
-              </div>
+            <div className="space-y-3">
+              {[{ id: 'cod' as const, label: 'Cash on Delivery', description: 'Pay in cash when your order arrives.' }, ...paymentOptions.filter(option => option.enabled).map(option => ({ id: option.method, label: option.method === 'easypaisa' ? 'EasyPaisa' : 'JazzCash', description: 'Transfer the exact order total and submit your payment details.' }))].map(option => <label key={option.id} className={cn('flex cursor-pointer items-center gap-3 rounded-sm border p-4 transition-all', paymentMethod === option.id ? 'border-foreground bg-secondary/50' : 'border-border hover:border-foreground/50')}><input type="radio" name="paymentMethod" checked={paymentMethod === option.id} onChange={() => setPaymentMethod(option.id)} className="accent-foreground"/><div><p className="text-sm font-medium">{option.label}</p><p className="text-xs text-muted-foreground">{option.description}</p></div></label>)}
             </div>
+            {paymentMethod !== 'cod' && (() => {
+              const selected = paymentOptions.find(option => option.method === paymentMethod);
+              return <div className="mt-4 space-y-4 rounded-sm border border-border bg-secondary/30 p-4 sm:p-5">
+                <div><h3 className="font-medium">Pay with {paymentMethod === 'easypaisa' ? 'EasyPaisa' : 'JazzCash'}</h3><p className="mt-1 text-sm text-muted-foreground">Transfer the full amount, then enter the transaction details below. Your order remains pending manual payment verification.</p></div>
+                <div className="flex flex-wrap items-center justify-between gap-3 border bg-background p-3"><div><p className="text-xs text-muted-foreground">Receiving number</p><p className="text-lg font-semibold tracking-wide">{selected?.account_number || '03335862116'}</p></div><button type="button" className="inline-flex items-center gap-2 rounded border px-3 py-2 text-sm" onClick={() => { void navigator.clipboard.writeText(selected?.account_number || '03335862116'); setCopyDone(true); window.setTimeout(() => setCopyDone(false), 1800); }}><Copy size={15}/>{copyDone ? 'Copied' : 'Copy number'}</button></div>
+                <p className="text-sm font-medium">Transfer exactly {formatPrice(total)} to this number, then submit the transaction ID and screenshot. Do not send a different amount.</p>
+                <div className="grid gap-3 sm:grid-cols-2"><div><Label htmlFor="transactionId">Transaction ID</Label><Input id="transactionId" name="transactionId" required minLength={3} maxLength={120} className="mt-1"/></div><div><Label htmlFor="senderPhone">Sender phone number</Label><Input id="senderPhone" name="senderPhone" type="tel" required placeholder="03XXXXXXXXX" className="mt-1"/></div><div><Label htmlFor="transferredAt">Payment date and time</Label><Input id="transferredAt" name="transferredAt" type="datetime-local" required className="mt-1"/></div><div><Label htmlFor="transferAmount">Transfer amount (PKR)</Label><Input id="transferAmount" name="transferAmount" type="number" min="1" step="1" required defaultValue={total} key={`amount-${total}`} className="mt-1"/></div><div className="sm:col-span-2"><Label htmlFor="screenshot">Payment screenshot (JPG/PNG, maximum 2 MB)</Label><Input id="screenshot" name="screenshot" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" required className="mt-1"/><p className="mt-1 text-xs text-muted-foreground">We store this privately so only an administrator can review it.</p></div></div>
+              </div>;
+            })()}
           </section>
         </div>
 

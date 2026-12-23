@@ -1,0 +1,177 @@
+﻿{
+    "title":  "Noreh catalog migration review manifest",
+    "status":  "OWNER REVIEW REQUIRED; no data migration authorized or performed",
+    "source":  "Local inventory in PHASE71_CATALOG_INVENTORY.json; not approved as production source of truth",
+    "includedProductReview":  {
+                                  "inventoryProductCount":  20,
+                                  "inventoryImageReferences":  [
+                                                                   {
+                                                                       "productId":  "f18f9bc2-5dc8-4cf7-9a40-c3e06908e274",
+                                                                       "slug":  "embroidered-front-sleeves-plain-dyed-back-trouser-embroidered-shawl",
+                                                                       "path":  "/uploads/c8905e46-b0d3-495d-b0d9-f29b5966786e.webp",
+                                                                       "sha256":  "f12ed238f8cc4baadd87a3536d3ac3946a1601b03c60892e5b52c94e6fca2ccb"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p2",
+                                                                       "slug":  "embroidered-lawn-suit-beige-navy",
+                                                                       "path":  "/products/suit-02.jpg",
+                                                                       "sha256":  "5159530ee2bf15fb6e2a0d3ddedc15e35e3adb5120f0e6dba82718378191c5e2"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p6",
+                                                                       "slug":  "embroidered-lawn-suit-black",
+                                                                       "path":  "/products/suit-06.jpg",
+                                                                       "sha256":  "829524e73b381ac2d076c67253a9e46dcdae3f1d6840cc92a827f3bb22ac734d"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p8",
+                                                                       "slug":  "embroidered-lawn-suit-brown",
+                                                                       "path":  "/products/suit-08.jpg",
+                                                                       "sha256":  "31cfa2afbe32cf3733b7b55161a37b5cc6f1b4b66103856952e5d2435d6d0935"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p19",
+                                                                       "slug":  "embroidered-lawn-suit-brown-floral",
+                                                                       "path":  "/products/suit-19.jpg",
+                                                                       "sha256":  "065f917cf425551f127195d1739ba80f052849e83d53819a1e167d633354ed2b"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p15",
+                                                                       "slug":  "embroidered-lawn-suit-burgundy",
+                                                                       "path":  "/products/suit-15.jpg",
+                                                                       "sha256":  "272d477038eb80c9fa3e51bf1236b1d7a12d1604116ab4a179f4aa3581397614"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p12",
+                                                                       "slug":  "embroidered-lawn-suit-camel",
+                                                                       "path":  "/products/suit-12.jpg",
+                                                                       "sha256":  "11671b55ffc2199bd3ce9ad723fc7c7989626e4f957e1973ad192bb2730efb23"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p11",
+                                                                       "slug":  "embroidered-lawn-suit-coral",
+                                                                       "path":  "/products/suit-11.jpg",
+                                                                       "sha256":  "cbfe19b11fe11158dbaf0544441894f57a6a61213f37b3281b388ecdf6c42e29"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p4",
+                                                                       "slug":  "embroidered-lawn-suit-magenta",
+                                                                       "path":  "/products/suit-04.jpg",
+                                                                       "sha256":  "f3b271a77b8a01c9a9ab3fcd64c367217e7a04b10ffe2335a1f41a8b14717e57"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p1",
+                                                                       "slug":  "embroidered-lawn-suit-maroon",
+                                                                       "path":  "/products/suit-01.jpg",
+                                                                       "sha256":  "bc99390400b1a5003596bd0474fb84546f0c5dfc7cf6105e77a7a301070433cf"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p17",
+                                                                       "slug":  "embroidered-lawn-suit-mustard",
+                                                                       "path":  "/products/suit-17.jpg",
+                                                                       "sha256":  "ce1be3f97e06fbcbb83a310939c18b8acd65936162ef5283f7b60e6113428241"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p5",
+                                                                       "slug":  "embroidered-lawn-suit-navy",
+                                                                       "path":  "/products/suit-05.jpg",
+                                                                       "sha256":  "5058b89c3e2d720ba80535152f807e61cca1bb9bc9357cb2a1baa33b98c2936a"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p18",
+                                                                       "slug":  "embroidered-lawn-suit-olive",
+                                                                       "path":  "/products/suit-18.jpg",
+                                                                       "sha256":  "65fadc0e9459283a34f203b53d319c4c3e503229fc1142466bef7ed9f11fbe9a"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p10",
+                                                                       "slug":  "embroidered-lawn-suit-plum",
+                                                                       "path":  "/products/suit-10.jpg",
+                                                                       "sha256":  "0077ab2745cc4c2be362164fdd286aae1dcdd72d8dfd5eff57ab56b2b360b291"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p9",
+                                                                       "slug":  "embroidered-lawn-suit-purple",
+                                                                       "path":  "/products/suit-09.jpg",
+                                                                       "sha256":  "74915176bc1d857cb49960b0e017db8090f7ffb97aa152955bff39690da596de"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p20",
+                                                                       "slug":  "embroidered-lawn-suit-rust",
+                                                                       "path":  "/products/suit-20.jpg",
+                                                                       "sha256":  "6e521c4c34eec2d5a7e2dc0e6777b38738f79927625a3f7ace3a48b1451854a9"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p13",
+                                                                       "slug":  "printed-lawn-suit-black",
+                                                                       "path":  "/products/suit-13.jpg",
+                                                                       "sha256":  "4765509dec4c0dbafa91b184fd14939cf2b6007c1f2b8ebed02b3d124e4d91cb"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p3",
+                                                                       "slug":  "printed-lawn-suit-coral",
+                                                                       "path":  "/products/suit-03.jpg",
+                                                                       "sha256":  "3f37a87d680c7a9f365c16e04b3ccadb4b9efd9c0bafedf5cb9d0d06194b94a5"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p14",
+                                                                       "slug":  "printed-lawn-suit-dark-green",
+                                                                       "path":  "/products/suit-14.jpg",
+                                                                       "sha256":  "efc540611e75c18a5a8f5e69c9b4039e854415e536efec94134ce8a9d4c2e5c3"
+                                                                   },
+                                                                   {
+                                                                       "productId":  "p7",
+                                                                       "slug":  "printed-lawn-suit-pink",
+                                                                       "path":  "/products/suit-07.jpg",
+                                                                       "sha256":  "129bdd84ae8106dba2d6df15e714269ab4f336266df498f48bc836b9986bc33a"
+                                                                   }
+                                                               ]
+                              },
+    "unresolvedProductDifferences":  {
+                                         "databaseOnlySlugs":  [
+                                                                   "embroidered-front-sleeves-plain-dyed-back-trouser-embroidered-shawl"
+                                                               ],
+                                         "seedOnlySlugs":  [
+                                                               "embroidered-lawn-suit-camel-black"
+                                                           ],
+                                         "fieldDifferencesBySlug":  [
+                                                                        {
+                                                                            "slug":  "embroidered-lawn-suit-beige-navy",
+                                                                            "fields":  {
+                                                                                           "stock":  {
+                                                                                                         "seed":  10,
+                                                                                                         "database":  9
+                                                                                                     }
+                                                                                       }
+                                                                        }
+                                                                    ],
+                                         "instruction":  "Do not apply any difference until the owner approves the source and each field-level change."
+                                     },
+    "explicitExclusions":  [
+                               {
+                                   "item":  "Unclassified pending order",
+                                   "count":  1,
+                                   "action":  "EXCLUDED; do not migrate without owner classification and separate authorization"
+                               },
+                               {
+                                   "item":  "Unreferenced uploaded image",
+                                   "count":  1,
+                                   "action":  "EXCLUDED; legitimacy unverified; do not migrate"
+                               },
+                               {
+                                   "item":  "Product catalog differences",
+                                   "count":  3,
+                                   "action":  "No changes applied; requires owner review (one database-only slug, one seed-only slug, one stock difference)"
+                               },
+                               {
+                                   "item":  "Smoke/test data, customer/order records, local upload directory",
+                                   "action":  "EXCLUDED"
+                               }
+                           ],
+    "requiredOwnerDecisions":  [
+                                   "Approve authoritative catalog source",
+                                   "Resolve all listed product differences",
+                                   "Approve only exact product/image rows to migrate",
+                                   "Confirm referenced image availability/checksums in source of truth"
+                               ]
+}

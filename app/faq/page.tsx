@@ -20,11 +20,11 @@ export default function FAQPage() {
       faqs: [
         {
           q: 'What payment methods do you accept?',
-          a: 'Cash on Delivery (COD) is currently the only payment method available at checkout across Pakistan.',
+          a: 'Cash on Delivery (COD), EasyPaisa, and JazzCash are available when enabled at checkout. Mobile wallet transfers are reviewed manually. For wallet payment, transfer the exact order total to the displayed number and submit your transaction ID, sender phone, transfer date and time, amount, and screenshot. Your order is not marked paid until an administrator verifies the transfer.',
         },
         {
           q: 'How do I place an order online?',
-          a: 'Browse our collection, select your desired article and size, click "Add to Cart", then proceed to checkout. Enter your delivery address, choose Cash on Delivery, and click "Place Order". Your Order ID appears after checkout. An order confirmation email is sent when email delivery is configured.',
+          a: 'Browse our collection, select your desired article and size, click "Add to Cart", then proceed to checkout. Enter your delivery address, choose COD or an available mobile wallet, and click "Place Order". For wallet payment, include the requested transfer details and screenshot. Your Order ID appears after checkout. An order confirmation email is sent when email delivery is configured.',
         },
         {
           q: 'Can I cancel or modify my order after placing it?',

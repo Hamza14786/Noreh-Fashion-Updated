@@ -40,7 +40,7 @@ export default function ForgotPasswordPage() {
               </div>
               <p className="font-medium mb-2">Email Sent</p>
               <p className="text-sm text-muted-foreground mb-6">
-                We've sent a password reset link to <span className="font-medium text-foreground">{email}</span>. Follow the link to reset your password.
+                We&apos;ve sent a password reset link to <span className="font-medium text-foreground">{email}</span>. Follow the link to reset your password.
               </p>
               <Button asChild variant="outline" className="w-full">
                 <Link href="/login">Back to Login</Link>

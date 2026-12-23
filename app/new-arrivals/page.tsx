@@ -14,6 +14,7 @@ export default function NewArrivalsPage() {
       breadcrumb={[{ label: 'New Arrivals', href: '/new-arrivals' }]}
       description="Be the first to wear our latest designs. Fresh arrivals every week — from everyday essentials to occasion-ready pieces."
       products={newProducts}
+      catalogFilter="new-arrivals"
     />
   );
 }

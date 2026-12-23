@@ -14,6 +14,7 @@ export default function SalePage() {
       breadcrumb={[{ label: 'Sale', href: '/sale' }]}
       description="Up to 40% off selected styles. Refresh your wardrobe for less — but hurry, these pieces won't last long."
       products={saleProducts}
+      catalogFilter="sale"
     />
   );
 }

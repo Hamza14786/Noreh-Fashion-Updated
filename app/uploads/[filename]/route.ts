@@ -11,7 +11,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ filenam
   }
   const directory = process.env.UPLOAD_DIR || path.join(process.cwd(),'.data','uploads');
   try {
-    const image = await readFile(path.join(directory,filename));
+    const image = await readFile(path.join(/* turbopackIgnore: true */ directory,filename));
     return new Response(image, { headers:{ 'Content-Type':'image/webp', 'Content-Length':String(image.byteLength), 'Cache-Control':'public, max-age=31536000, immutable', 'X-Content-Type-Options':'nosniff' } });
   } catch { return new Response('Not found', { status:404 }); }
 }

@@ -11,13 +11,13 @@
     "smoke:integration": "node --env-file=.env.smoke.local scripts/smoke-integration.mjs",
     "smoke:upload": "node --env-file=.env.smoke.local scripts/smoke-upload.mjs",
     "smoke:admin-ui": "node --env-file=.env.smoke.local scripts/smoke-admin-ui.mjs",
-    "lint": "next lint",
+    "lint": "eslint .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",
     "@netlify/plugin-nextjs": "^5.15.1",
-    "@next/swc-wasm-nodejs": "^15.5.28",
+    "@next/swc-wasm-nodejs": "^16.5.3",
     "@radix-ui/react-accordion": "^1.2.0",
     "@radix-ui/react-alert-dialog": "^1.1.1",
     "@radix-ui/react-aspect-ratio": "^1.1.0",
@@ -46,9 +46,9 @@
     "@radix-ui/react-toggle-group": "^1.1.0",
     "@radix-ui/react-tooltip": "^1.1.2",
     "@supabase/supabase-js": "^2.58.0",
-    "@types/node": "20.6.2",
-    "@types/react": "18.2.22",
-    "@types/react-dom": "18.2.7",
+    "@types/node": "^22.20.8",
+    "@types/react": "^18.3.27",
+    "@types/react-dom": "^18.3.7",
     "autoprefixer": "10.4.15",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
@@ -57,14 +57,14 @@
     "embla-carousel-react": "^8.3.0",
     "input-otp": "^1.2.4",
     "lucide-react": "^0.446.0",
-    "next": "^15.5.28",
+    "next": "^16.5.3",
     "next-themes": "^0.3.0",
     "nodemailer": "^10.3.1",
     "pg": "^8.23.1",
     "postcss": "8.5.32",
-    "react": "18.2.0",
+    "react": "^18.2.0",
     "react-day-picker": "^8.10.1",
-    "react-dom": "18.2.0",
+    "react-dom": "^18.2.0",
     "react-hook-form": "^7.53.0",
     "react-resizable-panels": "^2.1.3",
     "recharts": "^2.12.7",
@@ -73,19 +73,26 @@
     "tailwind-merge": "^2.5.2",
     "tailwindcss": "3.3.3",
     "tailwindcss-animate": "^1.0.7",
-    "typescript": "5.2.2",
+    "typescript": "^5.9.3",
     "vaul": "^0.9.9"
   },
   "devDependencies": {
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/smtp-server": "^3.5.13",
-    "eslint": "^8.57.1",
-    "eslint-config-next": "15.5.28",
+    "eslint": "^10.17.0",
+    "eslint-config-next": "^16.5.3",
     "playwright": "^1.64.1",
     "smtp-server": "^3.21.3"
   },
   "overrides": {
-    "postcss": "8.5.32"
+    "postcss": "8.5.32",
+    "cross-spawn": "7.1.1",
+    "eslint-plugin-import": {
+      "semver": "6.3.2"
+    },
+    "eslint-plugin-react": {
+      "semver": "6.3.2"
+    }
   }
 }

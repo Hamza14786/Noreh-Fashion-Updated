@@ -13,6 +13,7 @@ import { cn, formatPrice } from '@/lib/utils';
 import { APPAREL_SIZES, SHOE_SIZES } from '@/lib/product-sizes';
 
 type SortOption = 'featured' | 'newest' | 'price-low' | 'price-high' | 'rating' | 'best-selling';
+type CatalogFilter = 'women' | 'men' | 'kids' | 'new-arrivals' | 'best-sellers' | 'sale';
 
 interface ShopClientProps {
   title: string;
@@ -20,6 +21,7 @@ interface ShopClientProps {
   description?: string;
   products: Product[];
   initialCategory?: string;
+  catalogFilter?: CatalogFilter;
 }
 
 const allColors = Array.from(
@@ -38,6 +40,7 @@ export function ShopClient({
   description,
   products: initialProducts,
   initialCategory,
+  catalogFilter,
 }: ShopClientProps) {
   const [sortBy, setSortBy] = useState<SortOption>('featured');
   const [selectedColors, setSelectedColors] = useState<string[]>([]);
@@ -55,6 +58,15 @@ export function ShopClient({
 
     if (initialCategory) {
       result = result.filter((p) => p.category === initialCategory);
+    }
+    if (catalogFilter === 'women' || catalogFilter === 'men' || catalogFilter === 'kids') {
+      result = result.filter((p) => p.gender === catalogFilter);
+    } else if (catalogFilter === 'new-arrivals') {
+      result = result.filter((p) => p.isNewArrival);
+    } else if (catalogFilter === 'best-sellers') {
+      result = result.filter((p) => p.isBestSeller);
+    } else if (catalogFilter === 'sale') {
+      result = result.filter((p) => p.salePrice != null);
     }
     if (selectedColors.length > 0) {
       result = result.filter((p) =>
@@ -98,7 +110,7 @@ export function ShopClient({
     }
 
     return result;
-  }, [storeProducts, initialCategory, selectedColors, selectedSizes, priceRange, minRating, showInStock, sortBy]);
+  }, [storeProducts, initialCategory, catalogFilter, selectedColors, selectedSizes, priceRange, minRating, showInStock, sortBy]);
 
   const visible = filtered.slice(0, visibleCount);
 

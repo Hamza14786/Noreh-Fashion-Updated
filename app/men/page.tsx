@@ -13,6 +13,7 @@ export default function MenPage() {
       breadcrumb={[{ label: 'Men', href: '/men' }]}
       description="Our men's collection is coming soon. In the meantime, explore our women's collection."
       products={products.filter((p) => p.gender === 'men')}
+      catalogFilter="men"
     />
   );
 }

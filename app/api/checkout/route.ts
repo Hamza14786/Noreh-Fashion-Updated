@@ -3,12 +3,47 @@ import { initializeDatabase, pool } from '@/lib/server/db';
 import { availableProductSizes } from '@/lib/product-sizes';
 import { jsonError } from '@/lib/server/auth';
 import { deliverOrderNotification } from '@/lib/server/order-email';
+import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import sharp from 'sharp';
 
 export const runtime = 'nodejs';
 const maxInteger = 2_147_483_647;
+const maxMultipartBytes = 2 * 1024 * 1024 + 128 * 1024;
+
+async function boundedMultipart(req: Request) {
+  const length = Number(req.headers.get('content-length'));
+  if (Number.isFinite(length) && length > maxMultipartBytes) throw new Error('too-large');
+  if (!req.body) throw new Error('empty');
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxMultipartBytes) { await reader.cancel(); throw new Error('too-large'); }
+    chunks.push(value);
+  }
+  const data = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.byteLength; }
+  return data;
+}
 
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => null);
+  const contentType = req.headers.get('content-type') || '';
+  let body: any = null;
+  let screenshot: File | null = null;
+  if (contentType.includes('multipart/form-data')) {
+    let bytes: Uint8Array;
+    try { bytes = await boundedMultipart(req); } catch (error) { return jsonError(error instanceof Error && error.message === 'too-large' ? 'Payment screenshot must be 2 MB or smaller' : 'Invalid checkout submission'); }
+    const form = await new Request(req.url, { method:'POST', headers:req.headers, body:Buffer.from(bytes) }).formData().catch(() => null);
+    if (!form) return jsonError('Invalid checkout submission');
+    try { body = JSON.parse(String(form.get('order') || '')); } catch { return jsonError('Invalid checkout submission'); }
+    const candidate = form.get('screenshot');
+    screenshot = candidate instanceof File ? candidate : null;
+  } else body = await req.json().catch(() => null);
   const customer = body?.customer;
   const shippingAddress = body?.shipping;
   const key = body?.idempotencyKey;
@@ -16,15 +51,25 @@ export async function POST(req: Request) {
     .every(value => typeof value === 'string' && value.trim().length > 0 && value.length <= 300);
   if (!Array.isArray(body?.items) || !body.items.length || body.items.length > 30 || !validFields ||
       customer.name.length > 120 || customer.phone.length > 40 || customer.email.length > 254 || !/^\S+@\S+\.\S+$/.test(customer.email) ||
-      !['standard', 'express'].includes(body.deliveryMethod) || body.paymentMethod !== 'cod' ||
+      !['standard', 'express'].includes(body.deliveryMethod) || !['cod','easypaisa','jazzcash'].includes(body.paymentMethod) ||
       typeof key !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key) ||
       body.items.some((item: any) => !item || typeof item.productId !== 'string' || item.productId.length > 100 || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 20 || !Number.isSafeInteger(item.expectedUnitPrice) || item.expectedUnitPrice < 0 || typeof item.size !== 'string' || item.size.length > 40 || typeof item.color !== 'string' || item.color.length > 80)) {
     return jsonError('Please check your checkout details');
   }
+  const walletPayment = body.paymentMethod !== 'cod';
+  if (walletPayment) {
+    const proof = body.payment;
+    if (!screenshot || screenshot.size < 1 || screenshot.size > 2 * 1024 * 1024 || !['image/jpeg','image/png'].includes(screenshot.type) ||
+        typeof proof?.transactionId !== 'string' || proof.transactionId.trim().length < 3 || proof.transactionId.trim().length > 120 ||
+        typeof proof?.senderPhone !== 'string' || !/^\+?[0-9 ()-]{7,24}$/.test(proof.senderPhone.trim()) ||
+        typeof proof?.transferredAt !== 'string' || !Number.isFinite(Date.parse(proof.transferredAt)) || Date.parse(proof.transferredAt) > Date.now() + 5 * 60_000 ||
+        !Number.isSafeInteger(proof?.transferAmount) || proof.transferAmount < 1) return jsonError('Please provide valid payment details and a JPG or PNG screenshot up to 2 MB');
+  } else if (screenshot || body.payment) return jsonError('COD orders must not include wallet payment details');
 
   try {
     await initializeDatabase();
     const client = await pool.connect();
+    let screenshotPath: string | undefined;
     try {
       await client.query('BEGIN');
       // Serialize retries carrying the same key, including requests reaching different app workers.
@@ -34,6 +79,11 @@ export async function POST(req: Request) {
         await client.query('COMMIT');
         void deliverOrderNotification(duplicate.rows[0].order_number).catch(error => console.error('Could not process order notification', { orderNumber: duplicate.rows[0].order_number, error: error instanceof Error ? error.message : 'unknown error' }));
         return Response.json({ orderNumber: duplicate.rows[0].order_number, total: duplicate.rows[0].total, duplicate: true }, { status: 200 });
+      }
+
+      if (walletPayment) {
+        const setting = await client.query('SELECT enabled FROM payment_settings WHERE method=$1', [body.paymentMethod]);
+        if (!setting.rows[0]?.enabled) { await client.query('ROLLBACK'); return jsonError('This payment method is currently unavailable', 409); }
       }
 
       // Lock products in a stable order to avoid deadlocks between overlapping carts.
@@ -71,6 +121,24 @@ export async function POST(req: Request) {
       const tax = 0;
       const total = subtotal + shippingTotal;
       if (total > maxInteger) { await client.query('ROLLBACK'); return jsonError('Order total exceeds the supported limit'); }
+      if (walletPayment && body.payment.transferAmount !== total) { await client.query('ROLLBACK'); return jsonError('Transfer amount must match the order total'); }
+      let screenshotKey: string | null = null;
+      if (walletPayment && screenshot) {
+        let image: Buffer;
+        try {
+          const source = Buffer.from(await screenshot.arrayBuffer());
+          const decoded = sharp(source, { limitInputPixels: 20_000_000, failOn: 'error' });
+          const metadata = await decoded.metadata();
+          if (!['jpeg','png'].includes(metadata.format || '')) { await client.query('ROLLBACK'); return jsonError('Screenshot must be a valid JPG or PNG image'); }
+          image = await decoded.rotate().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
+        } catch { await client.query('ROLLBACK'); return jsonError('Screenshot must be a valid JPG or PNG image'); }
+        const dir = path.join(process.env.UPLOAD_DIR || path.join(process.cwd(),'.data','uploads'), 'payment-proofs');
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        await chmod(dir, 0o700);
+        screenshotKey = `${randomUUID()}.webp`;
+        screenshotPath = path.join(dir, screenshotKey);
+        await writeFile(screenshotPath, image, { flag: 'wx', mode: 0o600 });
+      }
       const orderNumber = `NR-${Date.now().toString(36).toUpperCase()}-${randomUUID().slice(0,10).toUpperCase()}`;
       const result = await client.query(
         `INSERT INTO orders(order_number,idempotency_key,customer,shipping,payment_method,delivery_method,items,subtotal,shipping_total,tax,total)
@@ -79,6 +147,10 @@ export async function POST(req: Request) {
           JSON.stringify({address:shippingAddress.address.trim(),city:shippingAddress.city.trim(),postal:shippingAddress.postal.trim(),country:shippingAddress.country.trim()}),
           body.paymentMethod,body.deliveryMethod,JSON.stringify(items),subtotal,shippingTotal,tax,total]
       );
+      await client.query(`INSERT INTO order_payments(order_number,method,status,transaction_id,sender_phone,transferred_at,transfer_amount,screenshot_key)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [orderNumber, body.paymentMethod, walletPayment ? 'pending' : 'unpaid',
+        walletPayment ? body.payment.transactionId.trim() : null, walletPayment ? body.payment.senderPhone.trim() : null,
+        walletPayment ? new Date(body.payment.transferredAt) : null, walletPayment ? body.payment.transferAmount : null, screenshotKey]);
       const notificationPayload = {
         orderNumber,
         customer: { name: customer.name.trim(), email: customer.email.trim().toLowerCase(), phone: customer.phone.trim() },
@@ -96,10 +168,13 @@ export async function POST(req: Request) {
         [orderNumber, (process.env.ORDER_NOTIFICATION_EMAIL || process.env.ADMIN_EMAIL || '').trim(), JSON.stringify(notificationPayload)]
       );
       await client.query('COMMIT');
+      screenshotPath = undefined;
       void deliverOrderNotification(orderNumber).catch(error => console.error('Could not process order notification', { orderNumber, error: error instanceof Error ? error.message : 'unknown error' }));
       return Response.json({ orderNumber:result.rows[0].order_number, total:result.rows[0].total }, { status:201 });
-    } catch {
+    } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
+      if (screenshotPath) await unlink(screenshotPath).catch(() => undefined);
+      if ((error as { code?: string })?.code === '23505') return jsonError('This wallet transaction ID has already been submitted', 409);
       throw new Error('Order transaction failed');
     } finally { client.release(); }
   } catch {

@@ -1,0 +1,734 @@
+diff --git a/app/best-sellers/page.tsx b/app/best-sellers/page.tsx
+index 1d248fb..49aef5a 100644
+--- a/app/best-sellers/page.tsx
++++ b/app/best-sellers/page.tsx
+@@ -14,6 +14,7 @@ export default function BestSellersPage() {
+       breadcrumb={[{ label: 'Best Sellers', href: '/best-sellers' }]}
+       description="Our most loved pieces, chosen by thousands of customers. Shop the favourites before they're gone."
+       products={bestSellers}
++      catalogFilter="best-sellers"
+     />
+   );
+ }
+diff --git a/app/checkout/page.tsx b/app/checkout/page.tsx
+index accb144..b01f0e0 100644
+--- a/app/checkout/page.tsx
++++ b/app/checkout/page.tsx
+@@ -77,14 +77,22 @@ export default function CheckoutPage() {
+       try { sessionStorage.setItem('noreh-checkout-retry', JSON.stringify(retry)); } catch {}
+       const response = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, idempotencyKey: retry.key }) });
+       const parsed = await readJsonResponse(response);
+-      const result = parsed && typeof parsed === 'object' ? parsed as { error?: string; orderNumber?: string } : {};
++      const responseBody = parsed && typeof parsed === 'object' ? parsed : {};
++      const error = 'error' in responseBody && typeof responseBody.error === 'string' ? responseBody.error : undefined;
++      const responseOrderNumber = 'orderNumber' in responseBody && typeof responseBody.orderNumber === 'string'
++        ? responseBody.orderNumber
++        : undefined;
+       if (!response.ok) {
+-        if(response.status===409&&String(result.error||'').includes('price changed')) fetch('/api/products').then(r=>r.ok?r.json():null).then(items=>{if(items)setCatalog(items)}).catch(()=>{});
+-        toast.error(result.error || 'Could not place order'); return;
++        if(response.status===409&&String(error||'').includes('price changed')) fetch('/api/products').then(r=>r.ok?r.json():null).then(items=>{if(items)setCatalog(items)}).catch(()=>{});
++        toast.error(error || 'Could not place order'); return;
++      }
++      if (!responseOrderNumber) {
++        toast.error('The order response did not include an order number. Please retry or contact support.');
++        return;
+       }
+       try { sessionStorage.removeItem('noreh-checkout-retry'); } catch {}
+       checkoutKey.current = null;
+-      setOrderNumber(result.orderNumber); setPlaced(true); clearCart(); toast.success('Order placed successfully!');
++      setOrderNumber(responseOrderNumber); setPlaced(true); clearCart(); toast.success('Order placed successfully!');
+     } catch { toast.error('Could not reach the store. Please try again.'); }
+     finally { setSubmitting(false); }
+   };
+diff --git a/app/collections/[slug]/page.tsx b/app/collections/[slug]/page.tsx
+index fc55198..30b6f90 100644
+--- a/app/collections/[slug]/page.tsx
++++ b/app/collections/[slug]/page.tsx
+@@ -2,8 +2,7 @@ import Link from 'next/link';
+ import { notFound } from 'next/navigation';
+ import { collections, collectionMap } from '@/lib/categories';
+ import { getProductsByCollection } from '@/lib/products';
+-import { ProductCard } from '@/components/product/product-card';
+-import { Button } from '@/components/ui/button';
++import { CollectionProducts } from '@/components/shop/collection-products';
+ 
+ export function generateStaticParams() {
+   return collections.map((col) => ({ slug: col.slug }));
+@@ -57,21 +56,7 @@ export default async function CollectionPage({ params }: { params: Promise<{ slu
+           <span>{collection.name}</span>
+         </nav>
+ 
+-        {products.length > 0 ? (
+-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
+-            {products.map((product) => (
+-              <ProductCard key={product.id} product={product} />
+-            ))}
+-          </div>
+-        ) : (
+-          <div className="py-20 text-center">
+-            <p className="font-display text-2xl mb-2">No products in this collection yet</p>
+-            <p className="text-sm text-muted-foreground mb-6">Check back soon for new arrivals.</p>
+-            <Button asChild>
+-              <Link href="/shop">Browse All Products</Link>
+-            </Button>
+-          </div>
+-        )}
++        <CollectionProducts slug={slug} initialProducts={products} />
+       </section>
+     </div>
+   );
+diff --git a/app/kids/page.tsx b/app/kids/page.tsx
+index 0849261..3dea934 100644
+--- a/app/kids/page.tsx
++++ b/app/kids/page.tsx
+@@ -13,6 +13,7 @@ export default function KidsPage() {
+       breadcrumb={[{ label: 'Kids', href: '/kids' }]}
+       description="Our kids' collection is coming soon. In the meantime, explore our women's collection."
+       products={products.filter((p) => p.gender === 'kids')}
++      catalogFilter="kids"
+     />
+   );
+ }
+diff --git a/app/men/page.tsx b/app/men/page.tsx
+index 36b5927..f27eade 100644
+--- a/app/men/page.tsx
++++ b/app/men/page.tsx
+@@ -13,6 +13,7 @@ export default function MenPage() {
+       breadcrumb={[{ label: 'Men', href: '/men' }]}
+       description="Our men's collection is coming soon. In the meantime, explore our women's collection."
+       products={products.filter((p) => p.gender === 'men')}
++      catalogFilter="men"
+     />
+   );
+ }
+diff --git a/app/new-arrivals/page.tsx b/app/new-arrivals/page.tsx
+index f2521f3..d301113 100644
+--- a/app/new-arrivals/page.tsx
++++ b/app/new-arrivals/page.tsx
+@@ -14,6 +14,7 @@ export default function NewArrivalsPage() {
+       breadcrumb={[{ label: 'New Arrivals', href: '/new-arrivals' }]}
+       description="Be the first to wear our latest designs. Fresh arrivals every week — from everyday essentials to occasion-ready pieces."
+       products={newProducts}
++      catalogFilter="new-arrivals"
+     />
+   );
+ }
+diff --git a/app/page.tsx b/app/page.tsx
+index d5ab90a..f049e7d 100644
+--- a/app/page.tsx
++++ b/app/page.tsx
+@@ -3,16 +3,23 @@
+ import Link from 'next/link';
+ import { ArrowLeft, ArrowRight, Clock } from 'lucide-react';
+ import { Button } from '@/components/ui/button';
+-import { heroImages, editorialImages, socialImages, products, getNewArrivals, getBestSellers, getSaleProducts } from '@/lib/products';
++import { heroImages, editorialImages, socialImages, products } from '@/lib/products';
+ import { categories, collections } from '@/lib/categories';
+ import { ProductCard } from '@/components/product/product-card';
+ import { Rating } from '@/components/product/rating';
+ import { useEffect, useState } from 'react';
+ 
+ export default function HomePage() {
+-  const newArrivals = getNewArrivals().slice(0, 8);
+-  const bestSellers = getBestSellers().slice(0, 4);
+-  const saleProducts = getSaleProducts().slice(0, 4);
++  const [storeProducts, setStoreProducts] = useState(products);
++  useEffect(() => {
++    fetch('/api/products')
++      .then((response) => response.ok ? response.json() : null)
++      .then((items) => { if (Array.isArray(items)) setStoreProducts(items); })
++      .catch(() => {});
++  }, []);
++  const newArrivals = storeProducts.filter((product) => product.isNewArrival).slice(0, 8);
++  const bestSellers = storeProducts.filter((product) => product.isBestSeller).slice(0, 4);
++  const saleProducts = storeProducts.filter((product) => product.salePrice != null).slice(0, 4);
+   const featuredCollection = collections[0];
+ 
+   return (
+diff --git a/app/sale/page.tsx b/app/sale/page.tsx
+index 56337c0..9e73607 100644
+--- a/app/sale/page.tsx
++++ b/app/sale/page.tsx
+@@ -14,6 +14,7 @@ export default function SalePage() {
+       breadcrumb={[{ label: 'Sale', href: '/sale' }]}
+       description="Up to 40% off selected styles. Refresh your wardrobe for less — but hurry, these pieces won't last long."
+       products={saleProducts}
++      catalogFilter="sale"
+     />
+   );
+ }
+diff --git a/app/women/page.tsx b/app/women/page.tsx
+index 584ecc2..54b6112 100644
+--- a/app/women/page.tsx
++++ b/app/women/page.tsx
+@@ -13,6 +13,7 @@ export default function WomenPage() {
+       breadcrumb={[{ label: 'Women', href: '/women' }]}
+       description="Discover our complete women's collection — from everyday essentials to occasion-ready pieces, crafted with the finest materials."
+       products={products}
++      catalogFilter="women"
+     />
+   );
+ }
+diff --git a/components/layout/search-modal.tsx b/components/layout/search-modal.tsx
+index aa86015..88f15cb 100644
+--- a/components/layout/search-modal.tsx
++++ b/components/layout/search-modal.tsx
+@@ -4,13 +4,15 @@ import { useState, useEffect, useMemo } from 'react';
+ import Link from 'next/link';
+ import { Search, X, TrendingUp, Clock } from 'lucide-react';
+ import { useStore } from '@/lib/store-context';
+-import { searchProducts, popularSearches, products } from '@/lib/products';
++import { popularSearches, products } from '@/lib/products';
++import type { Product } from '@/lib/types';
+ import { categories } from '@/lib/categories';
+ 
+ export function SearchModal() {
+   const { isSearchOpen, closeSearch } = useStore();
+   const [query, setQuery] = useState('');
+   const [recentSearches, setRecentSearches] = useState<string[]>([]);
++  const [storeProducts, setStoreProducts] = useState<Product[]>(products);
+ 
+   useEffect(() => {
+     try {
+@@ -21,6 +23,13 @@ export function SearchModal() {
+     }
+   }, []);
+ 
++  useEffect(() => {
++    fetch('/api/products')
++      .then((response) => response.ok ? response.json() : null)
++      .then((items: Product[] | null) => { if (Array.isArray(items)) setStoreProducts(items); })
++      .catch(() => {});
++  }, []);
++
+   useEffect(() => {
+     if (!isSearchOpen) {
+       setQuery('');
+@@ -39,12 +48,18 @@ export function SearchModal() {
+ 
+   const results = useMemo(() => {
+     if (!query.trim()) return [];
+-    return searchProducts(query).slice(0, 6);
+-  }, [query]);
++    const searchTerm = query.toLowerCase().trim();
++    return storeProducts.filter((product) =>
++      product.name.toLowerCase().includes(searchTerm) ||
++      product.description.toLowerCase().includes(searchTerm) ||
++      product.category.toLowerCase().includes(searchTerm) ||
++      product.tags.some((tag) => tag.toLowerCase().includes(searchTerm))
++    ).slice(0, 6);
++  }, [query, storeProducts]);
+ 
+   const trendingProducts = useMemo(
+-    () => products.filter((p) => p.isBestSeller).slice(0, 4),
+-    []
++    () => storeProducts.filter((p) => p.isBestSeller).slice(0, 4),
++    [storeProducts]
+   );
+ 
+   const saveSearch = (term: string) => {
+diff --git a/components/shop/shop-client.tsx b/components/shop/shop-client.tsx
+index 65fe9d6..1ae608b 100644
+--- a/components/shop/shop-client.tsx
++++ b/components/shop/shop-client.tsx
+@@ -13,6 +13,7 @@ import { cn, formatPrice } from '@/lib/utils';
+ import { APPAREL_SIZES, SHOE_SIZES } from '@/lib/product-sizes';
+ 
+ type SortOption = 'featured' | 'newest' | 'price-low' | 'price-high' | 'rating' | 'best-selling';
++type CatalogFilter = 'women' | 'men' | 'kids' | 'new-arrivals' | 'best-sellers' | 'sale';
+ 
+ interface ShopClientProps {
+   title: string;
+@@ -20,6 +21,7 @@ interface ShopClientProps {
+   description?: string;
+   products: Product[];
+   initialCategory?: string;
++  catalogFilter?: CatalogFilter;
+ }
+ 
+ const allColors = Array.from(
+@@ -38,6 +40,7 @@ export function ShopClient({
+   description,
+   products: initialProducts,
+   initialCategory,
++  catalogFilter,
+ }: ShopClientProps) {
+   const [sortBy, setSortBy] = useState<SortOption>('featured');
+   const [selectedColors, setSelectedColors] = useState<string[]>([]);
+@@ -56,6 +59,15 @@ export function ShopClient({
+     if (initialCategory) {
+       result = result.filter((p) => p.category === initialCategory);
+     }
++    if (catalogFilter === 'women' || catalogFilter === 'men' || catalogFilter === 'kids') {
++      result = result.filter((p) => p.gender === catalogFilter);
++    } else if (catalogFilter === 'new-arrivals') {
++      result = result.filter((p) => p.isNewArrival);
++    } else if (catalogFilter === 'best-sellers') {
++      result = result.filter((p) => p.isBestSeller);
++    } else if (catalogFilter === 'sale') {
++      result = result.filter((p) => p.salePrice != null);
++    }
+     if (selectedColors.length > 0) {
+       result = result.filter((p) =>
+         p.colors.some((c) => selectedColors.includes(c.name))
+@@ -98,7 +110,7 @@ export function ShopClient({
+     }
+ 
+     return result;
+-  }, [storeProducts, initialCategory, selectedColors, selectedSizes, priceRange, minRating, showInStock, sortBy]);
++  }, [storeProducts, initialCategory, catalogFilter, selectedColors, selectedSizes, priceRange, minRating, showInStock, sortBy]);
+ 
+   const visible = filtered.slice(0, visibleCount);
+ 
+diff --git a/package-lock.json b/package-lock.json
+index 3177158..10a78a2 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -851,9 +851,9 @@
+       }
+     },
+     "node_modules/@next/env": {
+-      "version": "15.5.28",
+-      "resolved": "https://registry.npmjs.org/@next/env/-/env-15.5.28.tgz",
+-      "integrity": "sha512-xxW5EBI8fMPuVTPBW7LL980IRbuDXlbkUAwp9DDhtb4Lnich3nJ13uYpvrX4VE74hWPf6AvHHAMmGCidcHjbfg==",
++      "version": "15.5.31",
++      "resolved": "https://registry.npmjs.org/@next/env/-/env-15.5.31.tgz",
++      "integrity": "sha512-hsEUOqY3FtKt1HmWTk5EI2yZxpRRhd+wEAC6GFIX1wvXEN5hoR/EHG4htj/9dM00GTsdzRe64p1vzjUXQFKCTg==",
+       "license": "MIT"
+     },
+     "node_modules/@next/eslint-plugin-next": {
+@@ -897,9 +897,9 @@
+       }
+     },
+     "node_modules/@next/swc-darwin-arm64": {
+-      "version": "15.5.28",
+-      "resolved": "https://registry.npmjs.org/@next/swc-darwin-arm64/-/swc-darwin-arm64-15.5.28.tgz",
+-      "integrity": "sha512-dPoQYXcfSIqx5o+TOXVXO7kONK5qbtNRDeiTfII0bT3puGIT6VF5e0QwmxNZfEZ5Zety5f3m9P/p4xqwfiLlPg==",
++      "version": "15.5.31",
++      "resolved": "https://registry.npmjs.org/@next/swc-darwin-arm64/-/swc-darwin-arm64-15.5.31.tgz",
++      "integrity": "sha512-k8mDTxMWneSLCAsiUk9a+2pFjkKyAScZsrQLftMrwK5+7NU0NkjnCs7EdWJRIM5QbVMhTuJDpBTzAweVq6M46w==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -913,9 +913,9 @@
+       }
+     },
+     "node_modules/@next/swc-darwin-x64": {
+-      "version": "15.5.28",
+-      "resolved": "https://registry.npmjs.org/@next/swc-darwin-x64/-/swc-darwin-x64-15.5.28.tgz",
+-      "integrity": "sha512-RgCJ7buBivTH+6sddqaVm+/v8kwMHlFkobvdt3DfETutws5HrxnToMIWSN9X3MZ3aAi7BbKrGZZWUDQLEycXqw==",
++      "version": "15.5.31",
++      "resolved": "https://registry.npmjs.org/@next/swc-darwin-x64/-/swc-darwin-x64-15.5.31.tgz",
++      "integrity": "sha512-HPNzVgWb9Nnxw3jCi6RVgLxRf1qo2PjN/2w03mYo3Kb4kja0jXlU3H8zplcBvlx62ocpvvg6Flzg4882qvgx7g==",
+       "cpu": [
+         "x64"
+       ],
+@@ -929,9 +929,9 @@
+       }
+     },
+     "node_modules/@next/swc-linux-arm64-gnu": {
+-      "version": "15.5.28",
+-      "resolved": "https://registry.npmjs.org/@next/swc-linux-arm64-gnu/-/swc-linux-arm64-gnu-15.5.28.tgz",
+-      "integrity": "sha512-OHXQe13olE59aKe++zHavGcJPh5SLHXi6Anret3BBeq1+qhSuOJDNAli/EDDfxs6UTqA4Qddo4uyYry2slyjiQ==",
++      "version": "15.5.31",
++      "resolved": "https://registry.npmjs.org/@next/swc-linux-arm64-gnu/-/swc-linux-arm64-gnu-15.5.31.tgz",
++      "integrity": "sha512-c1QK8A6Y+BBaW6lqs++AIXK65QFA/Ii5qYSGqAstFOUp38FPPBnTvluxujJxpzDT23r+n2R1ak9k04D6o6T8Eg==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -948,9 +948,9 @@
+       }
+     },
+     "node_modules/@next/swc-linux-arm64-musl": {
+-      "version": "15.5.28",
+-      "resolved": "https://registry.npmjs.org/@next/swc-linux-arm64-musl/-/swc-linux-arm64-musl-15.5.28.tgz",
+-      "integrity": "sha512-nTB7bB6vfn4ezCJNYP43ukt2o8L3+WxKF/sTcTxepdXsJh3SM9RhlU7wrZYbH7L4HO5M87dqDTwm8587vAkCiw==",
++      "version": "15.5.31",
++      "resolved": "https://registry.npmjs.org/@next/swc-linux-arm64-musl/-/swc-linux-arm64-musl-15.5.31.tgz",
++      "integrity": "sha512-aGpkqoe9NZynTlyOz2S+eBgZbOdjXhpeUDv37qsWBHtPZi8BU+0DF0AgBas8GFLPn2W9e4Q0CiD7jfUj9BWLog==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -967,9 +967,9 @@
+       }
+     },
+     "node_modules/@next/swc-linux-x64-gnu": {
+-      "version": "15.5.28",
+-      "resolved": "https://registry.npmjs.org/@next/swc-linux-x64-gnu/-/swc-linux-x64-gnu-15.5.28.tgz",
+-      "integrity": "sha512-WXCfVI32rW3xCusoUX1RpZKtyChWU2Zwe27JUDmM3KrXwcDNc9vV4zEq0GKFAURnuQ/Ouo/XqPvB0yh445XZCg==",
++      "version": "15.5.31",
++      "resolved": "https://registry.npmjs.org/@next/swc-linux-x64-gnu/-/swc-linux-x64-gnu-15.5.31.tgz",
++      "integrity": "sha512-UelPWWwNzlc/Fr28euJEyulz+QeI05HTWJAtOIWXjOhDf1L2tigl1wqx/pVZzoZJVArJeaE70610BIszWphoPA==",
+       "cpu": [
+         "x64"
+       ],
+@@ -986,9 +986,9 @@
+       }
+     },
+     "node_modules/@next/swc-linux-x64-musl": {
+-      "version": "15.5.28",
+-      "resolved": "https://registry.npmjs.org/@next/swc-linux-x64-musl/-/swc-linux-x64-musl-15.5.28.tgz",
+-      "integrity": "sha512-Miq+NDb/HWsXuxseYxMM6fuEOQXgTziarkKIRpVKCn8W69cEfhQaQr+90pO+u4q2CbJR2wzXmUuCFyZaJs/Nng==",
++      "version": "15.5.31",
++      "resolved": "https://registry.npmjs.org/@next/swc-linux-x64-musl/-/swc-linux-x64-musl-15.5.31.tgz",
++      "integrity": "sha512-+57M5zQJBoRIH01QAvIeOLYCl64PAfUiwjr2pXe7AHNUJX9lF2NBOGtgk8oFeGsYM23hOqACh22X12yF6sUcQA==",
+       "cpu": [
+         "x64"
+       ],
+@@ -1010,9 +1010,9 @@
+       "integrity": "sha512-PRvZh+QmHRmDMHk933QuWfk8YOjU6s8SJqrE0KAdUGJz/awvMv69cVwEIcaluF7gCPlrn/SZEYaljMT1iRkusA=="
+     },
+     "node_modules/@next/swc-win32-arm64-msvc": {
+-      "version": "15.5.28",
+-      "resolved": "https://registry.npmjs.org/@next/swc-win32-arm64-msvc/-/swc-win32-arm64-msvc-15.5.28.tgz",
+-      "integrity": "sha512-5LR79lemgDlgxvG7MQJ+zHCkVcrUoQuO7CiIvq3I58vNW4goSOE2b+19Z6FujRWMouvni4gvudYFuFuNxolGWA==",
++      "version": "15.5.31",
++      "resolved": "https://registry.npmjs.org/@next/swc-win32-arm64-msvc/-/swc-win32-arm64-msvc-15.5.31.tgz",
++      "integrity": "sha512-A4Cebig0L36mIJU0aquODNWHonnQ5W6fZUrBFjhtuMNicbjdUmdvuCJFbVDk4bDBFW1u8uq1hcR9IpkBugEBGQ==",
+       "cpu": [
+         "arm64"
+       ],
+@@ -1026,9 +1026,9 @@
+       }
+     },
+     "node_modules/@next/swc-win32-x64-msvc": {
+-      "version": "15.5.28",
+-      "resolved": "https://registry.npmjs.org/@next/swc-win32-x64-msvc/-/swc-win32-x64-msvc-15.5.28.tgz",
+-      "integrity": "sha512-GNipvXUYROSTf4PXEyH95FrWImIB5zdaK6uEOg0RP1/X2drnvoMwiBkJ0VWdzX7w3iiBm3y5g2TxkKDGVTOQcg==",
++      "version": "15.5.31",
++      "resolved": "https://registry.npmjs.org/@next/swc-win32-x64-msvc/-/swc-win32-x64-msvc-15.5.31.tgz",
++      "integrity": "sha512-v9NrsZ8TP9a+KlX1NyluTzU6e5AjEfo0X0iYyIYvI84hCAalY6GZNSrfEtJetapTha+dyH2iWq2X9Z3NurdIJQ==",
+       "cpu": [
+         "x64"
+       ],
+@@ -6277,12 +6277,12 @@
+       "dev": true
+     },
+     "node_modules/next": {
+-      "version": "15.5.28",
+-      "resolved": "https://registry.npmjs.org/next/-/next-15.5.28.tgz",
+-      "integrity": "sha512-JjhLBBY1PNnuwPtcZ7t8yxVeJVYvD2Jyp633J+gRCNbzSt7N0E+xqCf6uQiff3+3qmUkwcF/ksfSsK1xsZ76Tw==",
++      "version": "15.5.31",
++      "resolved": "https://registry.npmjs.org/next/-/next-15.5.31.tgz",
++      "integrity": "sha512-6YuF0bLfhmoIze5zgJT7QRinfQbbk46BoaX9OQncksfuWaAQ5biM1IwQV8GLBwXugdZdFuyVS8UxMy5bzfBZOg==",
+       "license": "MIT",
+       "dependencies": {
+-        "@next/env": "15.5.28",
++        "@next/env": "15.5.31",
+         "@swc/helpers": "0.5.15",
+         "caniuse-lite": "^1.0.30001579",
+         "postcss": "8.4.31",
+@@ -6295,14 +6295,14 @@
+         "node": "^18.18.0 || ^19.8.0 || >= 20.0.0"
+       },
+       "optionalDependencies": {
+-        "@next/swc-darwin-arm64": "15.5.28",
+-        "@next/swc-darwin-x64": "15.5.28",
+-        "@next/swc-linux-arm64-gnu": "15.5.28",
+-        "@next/swc-linux-arm64-musl": "15.5.28",
+-        "@next/swc-linux-x64-gnu": "15.5.28",
+-        "@next/swc-linux-x64-musl": "15.5.28",
+-        "@next/swc-win32-arm64-msvc": "15.5.28",
+-        "@next/swc-win32-x64-msvc": "15.5.28",
++        "@next/swc-darwin-arm64": "15.5.31",
++        "@next/swc-darwin-x64": "15.5.31",
++        "@next/swc-linux-arm64-gnu": "15.5.31",
++        "@next/swc-linux-arm64-musl": "15.5.31",
++        "@next/swc-linux-x64-gnu": "15.5.31",
++        "@next/swc-linux-x64-musl": "15.5.31",
++        "@next/swc-win32-arm64-msvc": "15.5.31",
++        "@next/swc-win32-x64-msvc": "15.5.31",
+         "sharp": "^0.34.3 || ^0.35.5"
+       },
+       "peerDependencies": {
+@@ -7422,9 +7422,9 @@
+       }
+     },
+     "node_modules/semver": {
+-      "version": "7.8.5",
+-      "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.5.tgz",
+-      "integrity": "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==",
++      "version": "7.8.6",
++      "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.6.tgz",
++      "integrity": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==",
+       "license": "ISC",
+       "bin": {
+         "semver": "bin/semver.js"
+@@ -8469,9 +8469,9 @@
+       "dev": true
+     },
+     "node_modules/ws": {
+-      "version": "8.22.1",
+-      "resolved": "https://registry.npmjs.org/ws/-/ws-8.22.1.tgz",
+-      "integrity": "sha512-oyL6OPYme/CmiFvNuGzeoxCJ4nOrZE2O1FwM9MWM1AsGri6nLXB2pg+lNA8aLeXMSav0J6eIVS1j6vUPzUtK9g==",
++      "version": "8.23.4",
++      "resolved": "https://registry.npmjs.org/ws/-/ws-8.23.4.tgz",
++      "integrity": "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==",
+       "license": "MIT",
+       "engines": {
+         "node": ">=10.0.0"
+diff --git a/scripts/smoke-admin-ui.mjs b/scripts/smoke-admin-ui.mjs
+index db173f0..52d88f2 100644
+--- a/scripts/smoke-admin-ui.mjs
++++ b/scripts/smoke-admin-ui.mjs
+@@ -77,7 +77,29 @@ try {
+   const page = await context.newPage();
+   page.setDefaultTimeout(10000);
+   const pageErrors = [];
+-  page.on('pageerror', error => pageErrors.push(error.message));
++  const consoleErrors = [];
++  const failedRequests = [];
++  const serverErrors = [];
++  const httpErrors = [];
++  const monitor = monitoredPage => {
++    monitoredPage.on('pageerror', error => pageErrors.push(error.message));
++    monitoredPage.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
++    monitoredPage.on('requestfailed', request => failedRequests.push(`${request.method()} ${request.url()} ${request.failure()?.errorText || ''}`));
++    monitoredPage.on('response', response => { if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`); });
++    monitoredPage.on('response', response => { if (response.status() >= 400) httpErrors.push({ status: response.status(), url: response.url() }); });
++  };
++  const assertBrowserClean = () => {
++    const expectedSession401 = error => error.includes('401 (Unauthorized)');
++    const expectedHttpError = error => error.status === 401 && new URL(error.url).pathname.replace(/\/$/, '') === '/api/admin/session';
++    const unexpectedConsoleErrors = consoleErrors.filter(error => !expectedSession401(error));
++    const unexpectedHttpErrors = httpErrors.filter(error => !expectedHttpError(error));
++    assert(pageErrors.length === 0, `Browser reported runtime errors: ${pageErrors.join('; ')}`);
++    assert(unexpectedConsoleErrors.length === 0, `Browser console errors: ${unexpectedConsoleErrors.join('; ')}`);
++    assert(failedRequests.length === 0, `Browser network failures: ${failedRequests.join('; ')}`);
++    assert(serverErrors.length === 0, `Browser server errors: ${serverErrors.join('; ')}`);
++    assert(unexpectedHttpErrors.length === 0, `Unexpected HTTP error responses: ${unexpectedHttpErrors.map(error => `${error.status} ${error.url}`).join('; ')}`);
++  };
++  monitor(page);
+   stage = 'admin sign-in';
+   await page.goto(`${base}/admin`, { waitUntil: 'domcontentloaded' });
+   await page.getByLabel('Email').fill(process.env.ADMIN_EMAIL);
+@@ -92,26 +114,92 @@ try {
+   const name = `Noreh admin UI ${runId.slice(0, 8)}`;
+   await page.getByLabel('Product name *').fill(name);
+   await page.getByLabel('SKU *').fill(sku);
++  await page.getByRole('textbox', { name: 'Collection' }).fill('the-edit');
+   await page.getByLabel('Regular price (PKR) *').fill('2400');
+   await page.getByLabel('Stock on hand *').fill('3');
+-  await page.getByLabel('Available sizes').fill('');
++  await page.getByLabel('New arrival').check();
+   const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#876b55' } }).png().toBuffer();
+   await page.getByLabel('Choose images').setInputFiles({ name: 'admin-smoke.png', mimeType: 'image/png', buffer: png });
+   await page.getByRole('button', { name: 'Remove image 1' }).waitFor({ state: 'visible' });
+   await page.getByRole('button', { name: 'Save product' }).click();
+   await page.getByRole('table').getByText(name, { exact: true }).waitFor({ state: 'visible' });
+ 
++  stage = 'storefront catalog synchronization';
++  const storefrontFindings = [];
++  const storefrontPage = await context.newPage();
++  monitor(storefrontPage);
++  const storefrontProduct = (await (await context.request.get(`${base}/api/admin/products/`)).json()).find(product => product.sku === sku);
++  assert(storefrontProduct, 'Created admin product was not returned by the protected API.');
++  const pageHasProduct = async route => {
++    const responsePromise = storefrontPage.waitForResponse(response => response.url().includes('/api/products') && response.status() === 200);
++    await storefrontPage.goto(`${base}${route}`, { waitUntil: 'domcontentloaded' });
++    await responsePromise;
++    await storefrontPage.waitForTimeout(150);
++    for (let attempt = 0; attempt < 10; attempt++) {
++      if ((await storefrontPage.getByText(name, { exact: true }).count()) > 0) return true;
++      const loadMore = storefrontPage.getByRole('button', { name: /Load More/ });
++      if ((await loadMore.count()) === 0) return false;
++      await loadMore.first().click();
++    }
++    return (await storefrontPage.getByText(name, { exact: true }).count()) > 0;
++  };
++  const shopHasProduct = await pageHasProduct('/shop/');
++  const categoryHasProduct = await pageHasProduct('/category/lawn-suits/');
++  const womenHasProduct = await pageHasProduct('/women/');
++  const newArrivalsHaveProduct = await pageHasProduct('/new-arrivals/');
++  const collectionHasProduct = await pageHasProduct('/collections/the-edit/');
++  for (const [route, visible] of [['/shop/', shopHasProduct], ['/category/lawn-suits/', categoryHasProduct], ['/women/', womenHasProduct]]) {
++    if (!visible) storefrontFindings.push(`Admin-created product missing from ${route}`);
++  }
++  if (!newArrivalsHaveProduct) storefrontFindings.push('New-arrival product missing from /new-arrivals/');
++  if (!collectionHasProduct) storefrontFindings.push('Collection product missing from /collections/the-edit/');
++  for (const route of ['/men/', '/kids/', '/best-sellers/', '/sale/']) {
++    if (await pageHasProduct(route)) storefrontFindings.push(`Admin-created women product incorrectly appears on ${route}`);
++  }
++  const homepageHasProduct = await pageHasProduct('/');
++  if (!homepageHasProduct) storefrontFindings.push('New-arrival product missing from homepage sections');
++  const detail = await context.request.get(`${base}/products/${storefrontProduct.slug}/`);
++  if (!detail.ok()) storefrontFindings.push(`Admin-created product detail route returned ${detail.status()}`);
++  await storefrontPage.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
++  await storefrontPage.waitForTimeout(500);
++  await storefrontPage.getByRole('button', { name: 'Search' }).click();
++  const searchInput = storefrontPage.getByPlaceholder('Search for products, categories, collections...');
++  await searchInput.fill(name);
++  await waitFor(async () => (await storefrontPage.getByText(name, { exact: true }).count()) > 0, 'Storefront search did not find the admin-created product.');
++  await storefrontPage.getByRole('button', { name: 'Close search' }).click();
++
++  stage = 'storefront cart and wishlist';
++  await storefrontPage.goto(`${base}/products/${storefrontProduct.slug}/`, { waitUntil: 'domcontentloaded' });
++  await storefrontPage.waitForTimeout(1000);
++  await storefrontPage.getByRole('button', { name: 'Add to wishlist' }).first().click();
++  await storefrontPage.waitForFunction(() => JSON.parse(localStorage.getItem('me-wishlist') || '[]').length === 1);
++  await storefrontPage.getByRole('button', { name: 'S', exact: true }).click();
++  await storefrontPage.getByRole('button', { name: /Add to Cart/ }).click();
++  await storefrontPage.waitForFunction(() => JSON.parse(localStorage.getItem('me-cart') || '[]').length === 1);
++  await storefrontPage.goto(`${base}/wishlist/`, { waitUntil: 'domcontentloaded' });
++  await storefrontPage.getByText(name, { exact: true }).waitFor({ state: 'visible' });
++  await storefrontPage.goto(`${base}/cart/`, { waitUntil: 'domcontentloaded' });
++  await storefrontPage.getByText(name, { exact: true }).waitFor({ state: 'visible' });
++  await storefrontPage.close();
++  assert(storefrontFindings.length === 0, `Storefront synchronization failed: ${JSON.stringify(storefrontFindings)}`);
++
+   stage = 'product edit and inventory';
+   let row = page.locator('tr').filter({ hasText: sku });
+   await row.getByRole('button', { name: 'Edit' }).click();
+   await page.getByLabel('Product name *').fill(`${name} updated`);
++  await page.getByLabel('Regular price (PKR) *').fill('2600');
+   await page.getByRole('button', { name: 'Save product' }).click();
+   await page.getByRole('table').getByText(`${name} updated`, { exact: true }).waitFor({ state: 'visible' });
++  const updatedPublicProducts = await (await context.request.get(`${base}/api/products`)).json();
++  const updatedPublicProduct = updatedPublicProducts.find(product => product.sku === sku);
++  assert(updatedPublicProduct?.name === `${name} updated` && updatedPublicProduct.price === 2600, 'Storefront API did not reflect the edited product name and price.');
+ 
+   row = page.locator('tr').filter({ hasText: sku });
+   await row.getByLabel(`Stock for ${name} updated`).fill('7');
+   await row.getByRole('button', { name: 'Save', exact: true }).click();
+   await waitFor(async () => (await row.getByLabel(`Stock for ${name} updated`).inputValue()) === '7', 'Inventory value did not refresh after saving.');
++  const stockedPublicProducts = await (await context.request.get(`${base}/api/products`)).json();
++  assert(stockedPublicProducts.find(product => product.sku === sku)?.stock === 7, 'Storefront API did not reflect the updated stock.');
+ 
+   stage = 'creating and managing a test order';
+   const catalogResponse = await context.request.get(`${base}/api/admin/products`);
+@@ -124,7 +212,7 @@ try {
+     customer: { name: 'Admin UI Test Customer', email: customerEmail, phone: '+923000000001' },
+     shipping: { address: '1 Test Road', city: 'Lahore', postal: '54000', country: 'Pakistan' },
+     deliveryMethod: 'standard', paymentMethod: 'cod',
+-    items: [{ productId, quantity: 1, expectedUnitPrice: createdProduct.price, size: '', color: '' }],
++    items: [{ productId, quantity: 1, expectedUnitPrice: createdProduct.price, size: 'S', color: '' }],
+   } });
+   assert(checkout.status() === 201, `Checkout fixture failed (${checkout.status()}): ${await checkout.text()}`);
+   const order = await checkout.json();
+@@ -158,15 +246,20 @@ try {
+   await page.getByRole('status').filter({ hasText: 'Product deleted' }).waitFor({ state: 'visible' });
+   const removed = await context.request.get(`${base}/api/admin/products`);
+   assert(!(await removed.json()).some(product => product.sku === sku), 'Deleted product is still present in the API.');
++  const publicAfterDelete = await context.request.get(`${base}/api/products`);
++  assert(!(await publicAfterDelete.json()).some(product => product.sku === sku), 'Deleted product is still present in the storefront catalog.');
++  const deletedDetail = await context.request.get(`${base}/products/${createdProduct.slug}/`);
++  assert(deletedDetail.status() === 404, `Deleted product detail route returned ${deletedDetail.status()}.`);
+ 
+   await page.setViewportSize({ width: 390, height: 844 });
+   await page.getByRole('button', { name: 'Toggle navigation' }).click();
+   await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Orders' }).click();
+   await page.getByRole('heading', { name: 'Orders' }).first().waitFor({ state: 'visible' });
+-  assert(pageErrors.length === 0, `Browser reported runtime errors: ${pageErrors.join('; ')}`);
++  assertBrowserClean();
+ 
+   stage = 'storefront checkout payment options';
+   const checkoutPage = await context.newPage();
++  monitor(checkoutPage);
+   await checkoutPage.addInitScript(cart => localStorage.setItem('me-cart', JSON.stringify(cart)), [{
+     productId: 'p1', name: 'Embroidered Lawn Suit - Maroon', slug: 'embroidered-lawn-suit-maroon',
+     price: 4500, image: '/products/suit-01.jpg', size: 'Unstitched', color: 'Maroon', quantity: 1, stock: 10,
+@@ -178,7 +271,14 @@ try {
+     assert(await checkoutPage.getByText(unsupported, { exact: true }).count() === 0, `Checkout still displays unsupported payment: ${unsupported}.`);
+   }
+   await checkoutPage.close();
+-  console.log('PASS: admin sign-in, overview, product create/edit/image upload, inventory, order details/status/cancellation, notification retry, product deletion, mobile navigation, and COD-only storefront checkout UI.');
++  stage = 'admin logout';
++  const logout = await context.request.post(`${base}/api/admin/logout/`);
++  assert(logout.ok(), `Admin logout failed (${logout.status()}).`);
++  const clearedCookie = (logout.headers()['set-cookie'] || '').split(';')[0];
++  const loggedOutSession = await context.request.get(`${base}/api/admin/session/`, { headers: { cookie: clearedCookie } });
++  assert(loggedOutSession.status() === 401, 'Admin session remained authenticated after logout.');
++  assertBrowserClean();
++  console.log('PASS: admin sign-in/logout, overview, product create/edit/image upload, inventory, order details/status/cancellation, notification retry, product deletion, mobile navigation, checkout UI, and browser diagnostics.');
+ } catch (error) {
+   console.error(`Admin UI smoke failed during ${stage}.`, error);
+   throw error;
+diff --git a/scripts/smoke-integration.mjs b/scripts/smoke-integration.mjs
+index ad69154..7c2b7fa 100644
+--- a/scripts/smoke-integration.mjs
++++ b/scripts/smoke-integration.mjs
+@@ -129,7 +129,7 @@ try {
+   const invalidUpload=await admin('/api/admin/upload/',{method:'POST',body:fake});
+   assert(invalidUpload.status===400,'Malformed image upload was not rejected.');
+ 
+-  const create=await admin('/api/admin/products/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Integration smoke product',slug:sku.toLowerCase(),description:'Disposable integration fixture',category:'lawn-suits',price:2000,salePrice:1500,stock:5,sku,images:[image.url],colors:[],sizes:['Unstitched'],tags:[]})});
++  const create=await admin('/api/admin/products/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Integration smoke product',slug:sku.toLowerCase(),description:'Disposable integration fixture',category:'lawn-suits',price:2000,salePrice:1500,stock:5,sku,images:[image.url],colors:[],sizes:['S'],tags:[]})});
+   if(create.status!==201)throw new Error(`Product create failed (${create.status}): ${await create.text()}`);
+   let product=await create.json();
+   productId=product.id;
+@@ -141,14 +141,14 @@ try {
+   product=await update.json();
+   assert(product.name==='Integration smoke product updated','Updated product values were not returned.');
+ 
+-  const orderA={idempotencyKey:idempotencyKeys[0],customer:{name:'Smoke Cancellation Test',email:emails[0],phone:'+923001234567'},shipping:{address:'1 Test Road',city:'Lahore',postal:'54000',country:'Pakistan'},deliveryMethod:'standard',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:1500,size:'Unstitched',color:''}]};
++  const orderA={idempotencyKey:idempotencyKeys[0],customer:{name:'Smoke Cancellation Test',email:emails[0],phone:'+923001234567'},shipping:{address:'1 Test Road',city:'Lahore',postal:'54000',country:'Pakistan'},deliveryMethod:'standard',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:1500,size:'S',color:''}]};
+   const unsupportedPayment=await postOrder({...orderA,idempotencyKey:randomUUID(),paymentMethod:'card'});
+   assert(unsupportedPayment.status===400,'Checkout accepted a payment method that is not available.');
+   const priceMismatch=await postOrder({...orderA,idempotencyKey:randomUUID(),items:[{...orderA.items[0],expectedUnitPrice:1}]});
+   assert(priceMismatch.status===409,'Checkout accepted a stale displayed price.');
+   const first=await postOrder(orderA);
+   const firstBody=await first.json();
+-  assert(first.status===201&&firstBody.total===1870,`Standard pricing mismatch: status=${first.status}, body=${JSON.stringify(firstBody)}.`);
++  assert(first.status===201&&firstBody.total===1750,`Standard pricing mismatch: status=${first.status}, body=${JSON.stringify(firstBody)}.`);
+   primaryOrderNumber=firstBody.orderNumber;
+   const emailDeadline=Date.now()+10000;
+   while(Date.now()<emailDeadline&&receivedEmails.filter(message=>message.includes(primaryOrderNumber)).length<2)await new Promise(resolve=>setTimeout(resolve,100));
+@@ -156,7 +156,7 @@ try {
+   const orderEmails=receivedEmails.filter(message=>message.includes(primaryOrderNumber));
+   assert(orderEmails.length===2,`Admin and customer order emails were not both delivered (messages=${orderEmails.length}, admin error=${outbox.rows[0]?.last_error}, customer error=${outbox.rows[0]?.customer_last_error}).`);
+   const customerConfirmation=orderEmails.find(message=>message.includes(emails[0])&&message.includes('Your Noreh.pk order'));
+-  const customerMailFields={recipient:Boolean(customerConfirmation),address:Boolean(customerConfirmation?.includes('1 Test Road')),item:Boolean(customerConfirmation?.includes('Integration smoke product updated')),payment:Boolean(customerConfirmation?.includes('Cash on Delivery')),total:Boolean(customerConfirmation?.includes('Total: PKR 1,870'))};
++  const customerMailFields={recipient:Boolean(customerConfirmation),address:Boolean(customerConfirmation?.includes('1 Test Road')),item:Boolean(customerConfirmation?.includes('Integration smoke product updated')),payment:Boolean(customerConfirmation?.includes('Cash on Delivery')),total:Boolean(customerConfirmation?.includes('Total: PKR 1,750'))};
+   assert(Object.values(customerMailFields).every(Boolean),`Customer confirmation omitted required details: ${JSON.stringify(customerMailFields)}.`);
+   assert(Boolean(outbox.rows[0]?.sent_at)&&outbox.rows[0]?.attempts===1&&Boolean(outbox.rows[0]?.customer_sent_at)&&outbox.rows[0]?.customer_attempts===1,'Order email outbox did not independently record both successful deliveries.');
+   const retry=await postOrder(orderA);
+@@ -181,14 +181,14 @@ try {
+   let orders=await readOrders();
+   assert(orders.find(o=>o.order_number===primaryOrderNumber)?.status==='cancelled','Cancellation status was not persisted.');
+ 
+-  // Express order checks base price, express shipping, tax, and forward status persistence.
++  // Express delivery order checks the current free-shipping threshold and forward status persistence.
+   const repriced=await admin(`/api/admin/products/${productId}/`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...product,name:'Integration smoke product updated',price:6500,salePrice:null,stock:5})});
+   assert(repriced.status===200,`Product repricing failed (${repriced.status}).`);
+   product=await repriced.json();
+-  const orderB={idempotencyKey:idempotencyKeys[1],customer:{name:'Smoke Status Test',email:emails[1],phone:'+923001234568'},shipping:orderA.shipping,deliveryMethod:'express',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:6500,size:'Unstitched',color:''}]};
++  const orderB={idempotencyKey:idempotencyKeys[1],customer:{name:'Smoke Status Test',email:emails[1],phone:'+923001234568'},shipping:orderA.shipping,deliveryMethod:'express',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:6500,size:'S',color:''}]};
+   const express=await postOrder(orderB);
+   const expressBody=await express.json();
+-  assert(express.status===201&&expressBody.total===7520,`Express pricing mismatch: status=${express.status}, body=${JSON.stringify(expressBody)}.`);
++  assert(express.status===201&&expressBody.total===6500,`Express pricing mismatch: status=${express.status}, body=${JSON.stringify(expressBody)}.`);
+   const expressNumber=expressBody.orderNumber;
+   for(const status of ['processing','shipped','completed']) await setStatus(expressNumber,status);
+   orders=await readOrders();
+@@ -198,10 +198,10 @@ try {
+   assert(listed.find(p=>p.id===productId)?.stock===4,'A rejected completed-order cancellation changed stock.');
+ 
+   // Standard shipping becomes free for subtotal > PKR 5,000.
+-  const orderC={idempotencyKey:idempotencyKeys[2],customer:{name:'Smoke Free Shipping Test',email:emails[2],phone:'+923001234569'},shipping:orderA.shipping,deliveryMethod:'standard',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:6500,size:'Unstitched',color:''}]};
++  const orderC={idempotencyKey:idempotencyKeys[2],customer:{name:'Smoke Free Shipping Test',email:emails[2],phone:'+923001234569'},shipping:orderA.shipping,deliveryMethod:'standard',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:6500,size:'S',color:''}]};
+   const freeShip=await postOrder(orderC);
+   const freeShipBody=await freeShip.json();
+-  assert(freeShip.status===201&&freeShipBody.total===7020,`Free-shipping pricing mismatch: status=${freeShip.status}, body=${JSON.stringify(freeShipBody)}.`);
++  assert(freeShip.status===201&&freeShipBody.total===6500,`Free-shipping pricing mismatch: status=${freeShip.status}, body=${JSON.stringify(freeShipBody)}.`);
+   const orderNumbers=[primaryOrderNumber,expressNumber,freeShipBody.orderNumber];
+   const allEmailsDeadline=Date.now()+10000;
+   while(Date.now()<allEmailsDeadline&&!orderNumbers.every((number,index)=>receivedEmails.some(message=>message.includes(number)&&message.includes(emails[index])&&message.includes('Your Noreh.pk order'))))await new Promise(resolve=>setTimeout(resolve,100));
+diff --git a/tailwind.config.ts b/tailwind.config.ts
+index 2977c7c..c42361c 100644
+--- a/tailwind.config.ts
++++ b/tailwind.config.ts
+@@ -1,4 +1,5 @@
+ import type { Config } from 'tailwindcss';
++import tailwindcssAnimate from 'tailwindcss-animate';
+ 
+ const config: Config = {
+   darkMode: ['class'],
+@@ -89,6 +90,6 @@ const config: Config = {
+       },
+     },
+   },
+-  plugins: [require('tailwindcss-animate')],
++  plugins: [tailwindcssAnimate],
+ };
+ export default config;

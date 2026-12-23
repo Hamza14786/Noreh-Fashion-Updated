@@ -1,0 +1,19 @@
+﻿## main...origin/main
+ M app/best-sellers/page.tsx
+ M app/checkout/page.tsx
+ M app/collections/[slug]/page.tsx
+ M app/kids/page.tsx
+ M app/men/page.tsx
+ M app/new-arrivals/page.tsx
+ M app/page.tsx
+ M app/sale/page.tsx
+ M app/women/page.tsx
+ M components/layout/search-modal.tsx
+ M components/shop/shop-client.tsx
+ M package-lock.json
+ M scripts/smoke-admin-ui.mjs
+ M scripts/smoke-integration.mjs
+ M tailwind.config.ts
+?? PHASE6_PROGRESS.md
+?? PHASE7_DEPLOYMENT_PLAN.md
+?? components/shop/collection-products.tsx

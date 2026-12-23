@@ -22,7 +22,7 @@ export default function CartPage() {
         <ShoppingBag className="h-16 w-16 text-muted-foreground/30 mx-auto mb-6" />
         <h1 className="font-display text-3xl md:text-4xl mb-3">Your Cart is Empty</h1>
         <p className="text-muted-foreground mb-8 max-w-md mx-auto">
-          Looks like you haven't added anything yet. Explore our collections and find your next favourite piece.
+          Looks like you haven&apos;t added anything yet. Explore our collections and find your next favourite piece.
         </p>
         <Button asChild size="lg">
           <Link href="/shop">Continue Shopping</Link>

@@ -315,7 +315,7 @@ function PaymentTab() {
             <div>
               
               <p className="text-sm font-medium">Cash on Delivery</p>
-              <p className="text-xs text-muted-foreground">Currently the only payment method available at checkout.</p>
+              <p className="text-xs text-muted-foreground">At checkout you can choose Cash on Delivery or an enabled EasyPaisa/JazzCash transfer. Wallet payments require transfer details and manual administrator verification.</p>
             </div>
           </div>
         </div>

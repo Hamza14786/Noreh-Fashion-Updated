@@ -77,7 +77,29 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const pageErrors = [];
-  page.on('pageerror', error => pageErrors.push(error.message));
+  const consoleErrors = [];
+  const failedRequests = [];
+  const serverErrors = [];
+  const httpErrors = [];
+  const monitor = monitoredPage => {
+    monitoredPage.on('pageerror', error => pageErrors.push(error.message));
+    monitoredPage.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+    monitoredPage.on('requestfailed', request => failedRequests.push(`${request.method()} ${request.url()} ${request.failure()?.errorText || ''}`));
+    monitoredPage.on('response', response => { if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`); });
+    monitoredPage.on('response', response => { if (response.status() >= 400) httpErrors.push({ status: response.status(), url: response.url() }); });
+  };
+  const assertBrowserClean = () => {
+    const expectedSession401 = error => error.includes('401 (Unauthorized)');
+    const expectedHttpError = error => error.status === 401 && new URL(error.url).pathname.replace(/\/$/, '') === '/api/admin/session';
+    const unexpectedConsoleErrors = consoleErrors.filter(error => !expectedSession401(error));
+    const unexpectedHttpErrors = httpErrors.filter(error => !expectedHttpError(error));
+    assert(pageErrors.length === 0, `Browser reported runtime errors: ${pageErrors.join('; ')}`);
+    assert(unexpectedConsoleErrors.length === 0, `Browser console errors: ${unexpectedConsoleErrors.join('; ')}`);
+    assert(failedRequests.length === 0, `Browser network failures: ${failedRequests.join('; ')}`);
+    assert(serverErrors.length === 0, `Browser server errors: ${serverErrors.join('; ')}`);
+    assert(unexpectedHttpErrors.length === 0, `Unexpected HTTP error responses: ${unexpectedHttpErrors.map(error => `${error.status} ${error.url}`).join('; ')}`);
+  };
+  monitor(page);
   stage = 'admin sign-in';
   await page.goto(`${base}/admin`, { waitUntil: 'domcontentloaded' });
   await page.getByLabel('Email').fill(process.env.ADMIN_EMAIL);
@@ -92,26 +114,92 @@ try {
   const name = `Noreh admin UI ${runId.slice(0, 8)}`;
   await page.getByLabel('Product name *').fill(name);
   await page.getByLabel('SKU *').fill(sku);
+  await page.getByRole('textbox', { name: 'Collection' }).fill('the-edit');
   await page.getByLabel('Regular price (PKR) *').fill('2400');
   await page.getByLabel('Stock on hand *').fill('3');
-  await page.getByLabel('Available sizes').fill('');
+  await page.getByLabel('New arrival').check();
   const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#876b55' } }).png().toBuffer();
   await page.getByLabel('Choose images').setInputFiles({ name: 'admin-smoke.png', mimeType: 'image/png', buffer: png });
   await page.getByRole('button', { name: 'Remove image 1' }).waitFor({ state: 'visible' });
   await page.getByRole('button', { name: 'Save product' }).click();
   await page.getByRole('table').getByText(name, { exact: true }).waitFor({ state: 'visible' });
 
+  stage = 'storefront catalog synchronization';
+  const storefrontFindings = [];
+  const storefrontPage = await context.newPage();
+  monitor(storefrontPage);
+  const storefrontProduct = (await (await context.request.get(`${base}/api/admin/products/`)).json()).find(product => product.sku === sku);
+  assert(storefrontProduct, 'Created admin product was not returned by the protected API.');
+  const pageHasProduct = async route => {
+    const responsePromise = storefrontPage.waitForResponse(response => response.url().includes('/api/products') && response.status() === 200);
+    await storefrontPage.goto(`${base}${route}`, { waitUntil: 'domcontentloaded' });
+    await responsePromise;
+    await storefrontPage.waitForTimeout(150);
+    for (let attempt = 0; attempt < 10; attempt++) {
+      if ((await storefrontPage.getByText(name, { exact: true }).count()) > 0) return true;
+      const loadMore = storefrontPage.getByRole('button', { name: /Load More/ });
+      if ((await loadMore.count()) === 0) return false;
+      await loadMore.first().click();
+    }
+    return (await storefrontPage.getByText(name, { exact: true }).count()) > 0;
+  };
+  const shopHasProduct = await pageHasProduct('/shop/');
+  const categoryHasProduct = await pageHasProduct('/category/lawn-suits/');
+  const womenHasProduct = await pageHasProduct('/women/');
+  const newArrivalsHaveProduct = await pageHasProduct('/new-arrivals/');
+  const collectionHasProduct = await pageHasProduct('/collections/the-edit/');
+  for (const [route, visible] of [['/shop/', shopHasProduct], ['/category/lawn-suits/', categoryHasProduct], ['/women/', womenHasProduct]]) {
+    if (!visible) storefrontFindings.push(`Admin-created product missing from ${route}`);
+  }
+  if (!newArrivalsHaveProduct) storefrontFindings.push('New-arrival product missing from /new-arrivals/');
+  if (!collectionHasProduct) storefrontFindings.push('Collection product missing from /collections/the-edit/');
+  for (const route of ['/men/', '/kids/', '/best-sellers/', '/sale/']) {
+    if (await pageHasProduct(route)) storefrontFindings.push(`Admin-created women product incorrectly appears on ${route}`);
+  }
+  const homepageHasProduct = await pageHasProduct('/');
+  if (!homepageHasProduct) storefrontFindings.push('New-arrival product missing from homepage sections');
+  const detail = await context.request.get(`${base}/products/${storefrontProduct.slug}/`);
+  if (!detail.ok()) storefrontFindings.push(`Admin-created product detail route returned ${detail.status()}`);
+  await storefrontPage.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
+  await storefrontPage.waitForTimeout(500);
+  await storefrontPage.getByRole('button', { name: 'Search' }).click();
+  const searchInput = storefrontPage.getByPlaceholder('Search for products, categories, collections...');
+  await searchInput.fill(name);
+  await waitFor(async () => (await storefrontPage.getByText(name, { exact: true }).count()) > 0, 'Storefront search did not find the admin-created product.');
+  await storefrontPage.getByRole('button', { name: 'Close search' }).click();
+
+  stage = 'storefront cart and wishlist';
+  await storefrontPage.goto(`${base}/products/${storefrontProduct.slug}/`, { waitUntil: 'domcontentloaded' });
+  await storefrontPage.waitForTimeout(1000);
+  await storefrontPage.getByRole('button', { name: 'Add to wishlist' }).first().click();
+  await storefrontPage.waitForFunction(() => JSON.parse(localStorage.getItem('me-wishlist') || '[]').length === 1);
+  await storefrontPage.getByRole('button', { name: 'S', exact: true }).click();
+  await storefrontPage.getByRole('button', { name: /Add to Cart/ }).click();
+  await storefrontPage.waitForFunction(() => JSON.parse(localStorage.getItem('me-cart') || '[]').length === 1);
+  await storefrontPage.goto(`${base}/wishlist/`, { waitUntil: 'domcontentloaded' });
+  await storefrontPage.getByText(name, { exact: true }).waitFor({ state: 'visible' });
+  await storefrontPage.goto(`${base}/cart/`, { waitUntil: 'domcontentloaded' });
+  await storefrontPage.getByText(name, { exact: true }).waitFor({ state: 'visible' });
+  await storefrontPage.close();
+  assert(storefrontFindings.length === 0, `Storefront synchronization failed: ${JSON.stringify(storefrontFindings)}`);
+
   stage = 'product edit and inventory';
   let row = page.locator('tr').filter({ hasText: sku });
   await row.getByRole('button', { name: 'Edit' }).click();
   await page.getByLabel('Product name *').fill(`${name} updated`);
+  await page.getByLabel('Regular price (PKR) *').fill('2600');
   await page.getByRole('button', { name: 'Save product' }).click();
   await page.getByRole('table').getByText(`${name} updated`, { exact: true }).waitFor({ state: 'visible' });
+  const updatedPublicProducts = await (await context.request.get(`${base}/api/products`)).json();
+  const updatedPublicProduct = updatedPublicProducts.find(product => product.sku === sku);
+  assert(updatedPublicProduct?.name === `${name} updated` && updatedPublicProduct.price === 2600, 'Storefront API did not reflect the edited product name and price.');
 
   row = page.locator('tr').filter({ hasText: sku });
   await row.getByLabel(`Stock for ${name} updated`).fill('7');
   await row.getByRole('button', { name: 'Save', exact: true }).click();
   await waitFor(async () => (await row.getByLabel(`Stock for ${name} updated`).inputValue()) === '7', 'Inventory value did not refresh after saving.');
+  const stockedPublicProducts = await (await context.request.get(`${base}/api/products`)).json();
+  assert(stockedPublicProducts.find(product => product.sku === sku)?.stock === 7, 'Storefront API did not reflect the updated stock.');
 
   stage = 'creating and managing a test order';
   const catalogResponse = await context.request.get(`${base}/api/admin/products`);
@@ -124,7 +212,7 @@ try {
     customer: { name: 'Admin UI Test Customer', email: customerEmail, phone: '+923000000001' },
     shipping: { address: '1 Test Road', city: 'Lahore', postal: '54000', country: 'Pakistan' },
     deliveryMethod: 'standard', paymentMethod: 'cod',
-    items: [{ productId, quantity: 1, expectedUnitPrice: createdProduct.price, size: '', color: '' }],
+    items: [{ productId, quantity: 1, expectedUnitPrice: createdProduct.price, size: 'S', color: '' }],
   } });
   assert(checkout.status() === 201, `Checkout fixture failed (${checkout.status()}): ${await checkout.text()}`);
   const order = await checkout.json();
@@ -158,27 +246,47 @@ try {
   await page.getByRole('status').filter({ hasText: 'Product deleted' }).waitFor({ state: 'visible' });
   const removed = await context.request.get(`${base}/api/admin/products`);
   assert(!(await removed.json()).some(product => product.sku === sku), 'Deleted product is still present in the API.');
+  const publicAfterDelete = await context.request.get(`${base}/api/products`);
+  assert(!(await publicAfterDelete.json()).some(product => product.sku === sku), 'Deleted product is still present in the storefront catalog.');
+  const deletedDetail = await context.request.get(`${base}/products/${createdProduct.slug}/`);
+  assert(deletedDetail.status() === 404, `Deleted product detail route returned ${deletedDetail.status()}.`);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Toggle navigation' }).click();
   await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Orders' }).click();
   await page.getByRole('heading', { name: 'Orders' }).first().waitFor({ state: 'visible' });
-  assert(pageErrors.length === 0, `Browser reported runtime errors: ${pageErrors.join('; ')}`);
+  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Payment Settings' }).click();
+  await page.getByRole('heading', { name: 'Payment Settings' }).first().waitFor({ state: 'visible' });
+  assert(await page.getByLabel('Receiving account number').count() === 2, 'Admin payment settings do not show both wallet account numbers.');
+  assertBrowserClean();
 
   stage = 'storefront checkout payment options';
   const checkoutPage = await context.newPage();
+  monitor(checkoutPage);
   await checkoutPage.addInitScript(cart => localStorage.setItem('me-cart', JSON.stringify(cart)), [{
     productId: 'p1', name: 'Embroidered Lawn Suit - Maroon', slug: 'embroidered-lawn-suit-maroon',
     price: 4500, image: '/products/suit-01.jpg', size: 'Unstitched', color: 'Maroon', quantity: 1, stock: 10,
   }]);
   await checkoutPage.goto(`${base}/checkout`, { waitUntil: 'domcontentloaded' });
   await checkoutPage.getByText('Payment Method', { exact: true }).waitFor({ state: 'visible' });
-  assert(await checkoutPage.getByText('Cash on Delivery', { exact: true }).count() === 1, 'Checkout does not display COD as its only payment option.');
-  for (const unsupported of ['Credit / Debit Card', 'Bank Transfer', 'JazzCash', 'Easypaisa']) {
-    assert(await checkoutPage.getByText(unsupported, { exact: true }).count() === 0, `Checkout still displays unsupported payment: ${unsupported}.`);
+  assert(await checkoutPage.getByText('Cash on Delivery', { exact: true }).count() === 1, 'Checkout does not display COD.');
+  assert(await checkoutPage.getByText('EasyPaisa', { exact: true }).count() === 1 && await checkoutPage.getByText('JazzCash', { exact: true }).count() === 1, 'Checkout does not display both enabled wallet methods.');
+  await checkoutPage.getByLabel('EasyPaisa', { exact: false }).check();
+  assert(await checkoutPage.getByText('03335862116', { exact: true }).count() === 1, 'Wallet receiving number is missing.');
+  assert(await checkoutPage.getByRole('button', { name: 'Copy number' }).count() === 1, 'Wallet copy-number action is missing.');
+  for (const label of ['Transaction ID', 'Sender phone number', 'Payment date and time', 'Transfer amount (PKR)', 'Payment screenshot (JPG/PNG, maximum 2 MB)']) {
+    assert(await checkoutPage.getByLabel(label).count() === 1, `Wallet checkout is missing ${label}.`);
   }
+  assert(await checkoutPage.getByText(/Transfer exactly PKR/).count() === 1, 'Checkout does not show the actual order total in payment instructions.');
   await checkoutPage.close();
-  console.log('PASS: admin sign-in, overview, product create/edit/image upload, inventory, order details/status/cancellation, notification retry, product deletion, mobile navigation, and COD-only storefront checkout UI.');
+  stage = 'admin logout';
+  const logout = await context.request.post(`${base}/api/admin/logout/`);
+  assert(logout.ok(), `Admin logout failed (${logout.status()}).`);
+  const clearedCookie = (logout.headers()['set-cookie'] || '').split(';')[0];
+  const loggedOutSession = await context.request.get(`${base}/api/admin/session/`, { headers: { cookie: clearedCookie } });
+  assert(loggedOutSession.status() === 401, 'Admin session remained authenticated after logout.');
+  assertBrowserClean();
+  console.log('PASS: admin sign-in/logout, overview, product create/edit/image upload, inventory, order details/status/cancellation, notification retry, payment settings UI, product deletion, mobile navigation, COD and wallet checkout fields, and browser diagnostics.');
 } catch (error) {
   console.error(`Admin UI smoke failed during ${stage}.`, error);
   throw error;

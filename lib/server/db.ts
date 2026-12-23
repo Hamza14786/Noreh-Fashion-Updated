@@ -61,6 +61,36 @@ export function initializeDatabase() {
           await client.query("INSERT INTO schema_migrations(version) VALUES('003_customer_order_email')");
         }
 
+        const manualPaymentsMigration = await client.query("SELECT 1 FROM schema_migrations WHERE version='004_manual_wallet_payments'");
+        if (!manualPaymentsMigration.rowCount) {
+          await client.query(`CREATE TABLE order_payments (
+            order_number text PRIMARY KEY REFERENCES orders(order_number) ON DELETE CASCADE,
+            method text NOT NULL CHECK (method IN ('cod','easypaisa','jazzcash')),
+            status text NOT NULL CHECK (status IN ('unpaid','pending','verified','rejected')),
+            transaction_id text,
+            sender_phone text,
+            transferred_at timestamptz,
+            transfer_amount integer CHECK (transfer_amount IS NULL OR transfer_amount >= 0),
+            screenshot_key text,
+            reviewer text,
+            reviewed_at timestamptz,
+            rejection_reason text,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now(),
+            CHECK ((method = 'cod' AND status = 'unpaid' AND transaction_id IS NULL AND screenshot_key IS NULL)
+              OR (method <> 'cod' AND transaction_id IS NOT NULL AND sender_phone IS NOT NULL AND transferred_at IS NOT NULL AND transfer_amount IS NOT NULL AND screenshot_key IS NOT NULL))
+          )`);
+          await client.query("CREATE UNIQUE INDEX order_payments_transaction_id_unique ON order_payments (lower(btrim(transaction_id))) WHERE transaction_id IS NOT NULL");
+          await client.query(`CREATE TABLE payment_settings (
+            method text PRIMARY KEY CHECK (method IN ('easypaisa','jazzcash')),
+            account_number text NOT NULL CHECK (length(account_number) BETWEEN 7 AND 40),
+            enabled boolean NOT NULL DEFAULT true,
+            updated_at timestamptz NOT NULL DEFAULT now()
+          )`);
+          await client.query("INSERT INTO payment_settings(method,account_number,enabled) VALUES ('easypaisa','03335862116',true),('jazzcash','03335862116',true) ON CONFLICT (method) DO NOTHING");
+          await client.query("INSERT INTO schema_migrations(version) VALUES('004_manual_wallet_payments')");
+        }
+
         const seeded = await client.query("SELECT 1 FROM app_metadata WHERE key='catalog-seed-v1'");
         if (!seeded.rowCount) {
           const { rows } = await client.query('SELECT count(*)::int AS count FROM products');

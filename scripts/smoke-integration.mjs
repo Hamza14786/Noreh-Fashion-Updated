@@ -15,6 +15,7 @@ let cleanupAllowed = false;
 let cleanupFailed = false;
 let uploadDir;
 let initialUploadFiles = new Set();
+let initialPaymentProofFiles = new Set();
 const receivedEmails = [];
 const smtpPort = Number(process.env.SMTP_PORT || 2526);
 let smtpStarted = false;
@@ -38,6 +39,7 @@ if (!process.env.UPLOAD_DIR || !path.isAbsolute(process.env.UPLOAD_DIR) || !/nor
 }
 uploadDir=path.resolve(process.env.UPLOAD_DIR);
 initialUploadFiles=new Set(await readdir(uploadDir).catch(()=>[]));
+initialPaymentProofFiles=new Set(await readdir(path.join(uploadDir,'payment-proofs')).catch(()=>[]));
 
 const dbUrl = new URL(process.env.DATABASE_URL);
 const databaseName = decodeURIComponent(dbUrl.pathname.replace(/^\//, ''));
@@ -88,6 +90,8 @@ try {
   assert(unauthorized.status===401,'Overview API did not reject an unauthenticated request.');
   const unauthorizedNotificationRetry=await request('/api/admin/orders/NR-NOT-REAL/notification/',{method:'POST'});
   assert(unauthorizedNotificationRetry.status===401,'Notification retry API did not reject an unauthenticated request.');
+  const unauthorizedPaymentSettings=await request('/api/payment-settings',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:'easypaisa',accountNumber:'03335862116',enabled:false})});
+  assert(unauthorizedPaymentSettings.status===401,'Payment settings write accepted an unauthenticated request.');
   const login=await request('/api/admin/login/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:process.env.ADMIN_EMAIL,password:process.env.ADMIN_PASSWORD})});
   if(!login.ok)throw new Error(`Admin login failed (${login.status}): ${await login.text()}`);
   cookie=(login.headers.get('set-cookie')||'').split(';')[0];
@@ -129,7 +133,7 @@ try {
   const invalidUpload=await admin('/api/admin/upload/',{method:'POST',body:fake});
   assert(invalidUpload.status===400,'Malformed image upload was not rejected.');
 
-  const create=await admin('/api/admin/products/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Integration smoke product',slug:sku.toLowerCase(),description:'Disposable integration fixture',category:'lawn-suits',price:2000,salePrice:1500,stock:5,sku,images:[image.url],colors:[],sizes:['Unstitched'],tags:[]})});
+  const create=await admin('/api/admin/products/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Integration smoke product',slug:sku.toLowerCase(),description:'Disposable integration fixture',category:'lawn-suits',price:2000,salePrice:1500,stock:5,sku,images:[image.url],colors:[],sizes:['S'],tags:[]})});
   if(create.status!==201)throw new Error(`Product create failed (${create.status}): ${await create.text()}`);
   let product=await create.json();
   productId=product.id;
@@ -141,14 +145,14 @@ try {
   product=await update.json();
   assert(product.name==='Integration smoke product updated','Updated product values were not returned.');
 
-  const orderA={idempotencyKey:idempotencyKeys[0],customer:{name:'Smoke Cancellation Test',email:emails[0],phone:'+923001234567'},shipping:{address:'1 Test Road',city:'Lahore',postal:'54000',country:'Pakistan'},deliveryMethod:'standard',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:1500,size:'Unstitched',color:''}]};
+  const orderA={idempotencyKey:idempotencyKeys[0],customer:{name:'Smoke Cancellation Test',email:emails[0],phone:'+923001234567'},shipping:{address:'1 Test Road',city:'Lahore',postal:'54000',country:'Pakistan'},deliveryMethod:'standard',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:1500,size:'S',color:''}]};
   const unsupportedPayment=await postOrder({...orderA,idempotencyKey:randomUUID(),paymentMethod:'card'});
   assert(unsupportedPayment.status===400,'Checkout accepted a payment method that is not available.');
   const priceMismatch=await postOrder({...orderA,idempotencyKey:randomUUID(),items:[{...orderA.items[0],expectedUnitPrice:1}]});
   assert(priceMismatch.status===409,'Checkout accepted a stale displayed price.');
   const first=await postOrder(orderA);
   const firstBody=await first.json();
-  assert(first.status===201&&firstBody.total===1870,`Standard pricing mismatch: status=${first.status}, body=${JSON.stringify(firstBody)}.`);
+  assert(first.status===201&&firstBody.total===1750,`Standard pricing mismatch: status=${first.status}, body=${JSON.stringify(firstBody)}.`);
   primaryOrderNumber=firstBody.orderNumber;
   const emailDeadline=Date.now()+10000;
   while(Date.now()<emailDeadline&&receivedEmails.filter(message=>message.includes(primaryOrderNumber)).length<2)await new Promise(resolve=>setTimeout(resolve,100));
@@ -156,7 +160,7 @@ try {
   const orderEmails=receivedEmails.filter(message=>message.includes(primaryOrderNumber));
   assert(orderEmails.length===2,`Admin and customer order emails were not both delivered (messages=${orderEmails.length}, admin error=${outbox.rows[0]?.last_error}, customer error=${outbox.rows[0]?.customer_last_error}).`);
   const customerConfirmation=orderEmails.find(message=>message.includes(emails[0])&&message.includes('Your Noreh.pk order'));
-  const customerMailFields={recipient:Boolean(customerConfirmation),address:Boolean(customerConfirmation?.includes('1 Test Road')),item:Boolean(customerConfirmation?.includes('Integration smoke product updated')),payment:Boolean(customerConfirmation?.includes('Cash on Delivery')),total:Boolean(customerConfirmation?.includes('Total: PKR 1,870'))};
+  const customerMailFields={recipient:Boolean(customerConfirmation),address:Boolean(customerConfirmation?.includes('1 Test Road')),item:Boolean(customerConfirmation?.includes('Integration smoke product updated')),payment:Boolean(customerConfirmation?.includes('Cash on Delivery')),total:Boolean(customerConfirmation?.includes('Total: PKR 1,750'))};
   assert(Object.values(customerMailFields).every(Boolean),`Customer confirmation omitted required details: ${JSON.stringify(customerMailFields)}.`);
   assert(Boolean(outbox.rows[0]?.sent_at)&&outbox.rows[0]?.attempts===1&&Boolean(outbox.rows[0]?.customer_sent_at)&&outbox.rows[0]?.customer_attempts===1,'Order email outbox did not independently record both successful deliveries.');
   const retry=await postOrder(orderA);
@@ -181,14 +185,74 @@ try {
   let orders=await readOrders();
   assert(orders.find(o=>o.order_number===primaryOrderNumber)?.status==='cancelled','Cancellation status was not persisted.');
 
-  // Express order checks base price, express shipping, tax, and forward status persistence.
+  const settingsResponse=await request('/api/payment-settings/');
+  const settings=await settingsResponse.json();
+  assert(settingsResponse.ok&&settings.some(item=>item.method==='easypaisa'&&item.account_number==='03335862116'&&item.enabled)&&settings.some(item=>item.method==='jazzcash'&&item.account_number==='03335862116'&&item.enabled),'Wallet payment defaults were not initialized.');
+  const migration=await pool.query("SELECT 1 FROM schema_migrations WHERE version='004_manual_wallet_payments'");
+  assert(migration.rowCount===1,'Tracked wallet payment migration was not recorded.');
+  const walletBody={...orderA,idempotencyKey:randomUUID(),paymentMethod:'easypaisa',payment:{transactionId:`TX-${runId}`,senderPhone:'03330001111',transferredAt:new Date().toISOString(),transferAmount:1750}};
+  const paymentImage=await sharp({create:{width:2,height:2,channels:3,background:'#ffffff'}}).png().toBuffer();
+  const walletForm=new FormData();
+  walletForm.set('order',JSON.stringify(walletBody));
+  walletForm.set('screenshot',new Blob([paymentImage],{type:'image/png'}),'proof.png');
+  const walletResponse=await request('/api/checkout/',{method:'POST',body:walletForm});
+  const walletResult=await walletResponse.json();
+  assert(walletResponse.status===201&&walletResult.total===1750,'Valid EasyPaisa checkout did not create an order.');
+  const walletOrderNumber=walletResult.orderNumber;
+  const sameKeyRetry=await request('/api/checkout/',{method:'POST',body:walletForm});
+  assert(sameKeyRetry.status===200&&(await sameKeyRetry.json()).orderNumber===walletOrderNumber,'Wallet checkout idempotency did not return the original order.');
+  const duplicateTxForm=new FormData();
+  duplicateTxForm.set('order',JSON.stringify({...walletBody,idempotencyKey:randomUUID()}));
+  duplicateTxForm.set('screenshot',new Blob([paymentImage],{type:'image/png'}),'proof.png');
+  assert((await request('/api/checkout/',{method:'POST',body:duplicateTxForm})).status===409,'Duplicate wallet transaction ID was accepted.');
+  const paymentImageUnauth=await request(`/api/admin/payment-proof/${walletOrderNumber}/`);
+  assert(paymentImageUnauth.status===401,'Payment screenshot was accessible without admin authentication.');
+  const adminOrdersWithPayment=await readOrders();
+  const walletOrder=adminOrdersWithPayment.find(order=>order.order_number===walletOrderNumber);
+  assert(walletOrder?.payment?.status==='pending'&&walletOrder.payment.transaction_id===walletBody.payment.transactionId&&walletOrder.payment.transfer_amount===1750,'Admin order data omitted wallet payment details.');
+  const secureScreenshot=await admin(`/api/admin/payment-proof/${walletOrderNumber}/`);
+  assert(secureScreenshot.status===200&&secureScreenshot.headers.get('cache-control')==='private, no-store','Admin could not securely retrieve the private payment screenshot.');
+  const verifiedPayment=await admin(`/api/admin/orders/${walletOrderNumber}/payment/`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'verified'})});
+  assert(verifiedPayment.ok&&(await verifiedPayment.json()).status==='verified','Admin could not verify a pending wallet payment.');
+  const verifiedOrder=(await readOrders()).find(order=>order.order_number===walletOrderNumber);
+  assert(verifiedOrder?.payment?.status==='verified'&&verifiedOrder.status==='pending','Payment verification changed the separate order status.');
+  const repeatedReview=await admin(`/api/admin/orders/${walletOrderNumber}/payment/`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'rejected',reason:'duplicate review'})});
+  assert(repeatedReview.status===409,'Reviewed payment could be changed again.');
+  const rejectedBody={...walletBody,idempotencyKey:randomUUID(),paymentMethod:'jazzcash',payment:{...walletBody.payment,transactionId:`TX-REJECT-${runId}`}};
+  const rejectedForm=new FormData();
+  rejectedForm.set('order',JSON.stringify(rejectedBody));
+  rejectedForm.set('screenshot',new Blob([paymentImage],{type:'image/png'}),'proof.png');
+  const rejectedCreate=await request('/api/checkout/',{method:'POST',body:rejectedForm});
+  const rejectedNumber=(await rejectedCreate.json()).orderNumber;
+  const rejectedResponse=await admin(`/api/admin/orders/${rejectedNumber}/payment/`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'rejected',reason:'Transfer reference could not be confirmed'})});
+  assert(rejectedResponse.ok&&(await rejectedResponse.json()).status==='rejected','Admin could not reject a pending wallet payment.');
+  const rejectionRecord=(await readOrders()).find(order=>order.order_number===rejectedNumber);
+  assert(rejectionRecord?.payment?.rejection_reason==='Transfer reference could not be confirmed'&&rejectionRecord.status==='pending','Payment rejection reason/order status was not preserved separately.');
+  const oversizedForm=new FormData();
+  oversizedForm.set('order',JSON.stringify({...walletBody,idempotencyKey:randomUUID(),payment:{...walletBody.payment,transactionId:`TX-LARGE-${runId}`}}));
+  oversizedForm.set('screenshot',new Blob([new Uint8Array(2*1024*1024+1)],{type:'image/png'}),'too-large.png');
+  assert((await request('/api/checkout/',{method:'POST',body:oversizedForm})).status===400,'Oversized payment screenshot was accepted.');
+  const fakeImageForm=new FormData();
+  fakeImageForm.set('order',JSON.stringify({...walletBody,idempotencyKey:randomUUID(),payment:{...walletBody.payment,transactionId:`TX-FAKE-${runId}`}}));
+  fakeImageForm.set('screenshot',new Blob(['not an image'],{type:'image/png'}),'fake.png');
+  assert((await request('/api/checkout/',{method:'POST',body:fakeImageForm})).status===400,'Invalid image bytes with a spoofed MIME type were accepted.');
+  const disableWallet=await admin('/api/payment-settings/',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:'easypaisa',accountNumber:'03335862116',enabled:false})});
+  assert(disableWallet.ok,'Admin could not disable a wallet method.');
+  const disabledOrder={...walletBody,idempotencyKey:randomUUID(),payment:{...walletBody.payment,transactionId:`TX-DISABLED-${runId}`}};
+  const disabledForm=new FormData();
+  disabledForm.set('order',JSON.stringify(disabledOrder));
+  disabledForm.set('screenshot',new Blob([paymentImage],{type:'image/png'}),'proof.png');
+  assert((await request('/api/checkout/',{method:'POST',body:disabledForm})).status===409,'Disabled wallet method accepted checkout.');
+  await admin('/api/payment-settings/',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:'easypaisa',accountNumber:'03335862116',enabled:true})});
+
+  // Express delivery order checks the current free-shipping threshold and forward status persistence.
   const repriced=await admin(`/api/admin/products/${productId}/`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...product,name:'Integration smoke product updated',price:6500,salePrice:null,stock:5})});
   assert(repriced.status===200,`Product repricing failed (${repriced.status}).`);
   product=await repriced.json();
-  const orderB={idempotencyKey:idempotencyKeys[1],customer:{name:'Smoke Status Test',email:emails[1],phone:'+923001234568'},shipping:orderA.shipping,deliveryMethod:'express',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:6500,size:'Unstitched',color:''}]};
+  const orderB={idempotencyKey:idempotencyKeys[1],customer:{name:'Smoke Status Test',email:emails[1],phone:'+923001234568'},shipping:orderA.shipping,deliveryMethod:'express',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:6500,size:'S',color:''}]};
   const express=await postOrder(orderB);
   const expressBody=await express.json();
-  assert(express.status===201&&expressBody.total===7520,`Express pricing mismatch: status=${express.status}, body=${JSON.stringify(expressBody)}.`);
+  assert(express.status===201&&expressBody.total===6500,`Express pricing mismatch: status=${express.status}, body=${JSON.stringify(expressBody)}.`);
   const expressNumber=expressBody.orderNumber;
   for(const status of ['processing','shipped','completed']) await setStatus(expressNumber,status);
   orders=await readOrders();
@@ -198,10 +262,10 @@ try {
   assert(listed.find(p=>p.id===productId)?.stock===4,'A rejected completed-order cancellation changed stock.');
 
   // Standard shipping becomes free for subtotal > PKR 5,000.
-  const orderC={idempotencyKey:idempotencyKeys[2],customer:{name:'Smoke Free Shipping Test',email:emails[2],phone:'+923001234569'},shipping:orderA.shipping,deliveryMethod:'standard',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:6500,size:'Unstitched',color:''}]};
+  const orderC={idempotencyKey:idempotencyKeys[2],customer:{name:'Smoke Free Shipping Test',email:emails[2],phone:'+923001234569'},shipping:orderA.shipping,deliveryMethod:'standard',paymentMethod:'cod',items:[{productId,quantity:1,expectedUnitPrice:6500,size:'S',color:''}]};
   const freeShip=await postOrder(orderC);
   const freeShipBody=await freeShip.json();
-  assert(freeShip.status===201&&freeShipBody.total===7020,`Free-shipping pricing mismatch: status=${freeShip.status}, body=${JSON.stringify(freeShipBody)}.`);
+  assert(freeShip.status===201&&freeShipBody.total===6500,`Free-shipping pricing mismatch: status=${freeShip.status}, body=${JSON.stringify(freeShipBody)}.`);
   const orderNumbers=[primaryOrderNumber,expressNumber,freeShipBody.orderNumber];
   const allEmailsDeadline=Date.now()+10000;
   while(Date.now()<allEmailsDeadline&&!orderNumbers.every((number,index)=>receivedEmails.some(message=>message.includes(number)&&message.includes(emails[index])&&message.includes('Your Noreh.pk order'))))await new Promise(resolve=>setTimeout(resolve,100));
@@ -221,7 +285,7 @@ try {
   listed=await readProducts();
   assert(!listed.some(p=>p.id===productId),'Deleted product still appears in admin product list.');
 
-  console.log(`PASS: ${seedWasFresh?'fresh schema and 20-row catalog seed':'existing clean seed baseline'}, admin auth, product CRUD, sanitized upload, price/variant/stock checks, standard/express/free shipping totals, idempotent checkout, exactly-once notifications on retry, SMTP delivery for new orders, cancellation stock restore, status transitions and persistence. Cleanup runs in finally.`);
+  console.log(`PASS: ${seedWasFresh?'fresh schema and 20-row catalog seed':'existing clean seed baseline'}, admin auth, product CRUD, sanitized upload, COD and wallet checkout, validation, duplicate transaction prevention, idempotency, private proof access, payment review and settings authorization, price/variant/stock checks, shipping totals, notifications, cancellation stock restore and order/payment status separation. Cleanup runs in finally.`);
 } finally {
   // This script is hard-gated to a fresh local noreh_smoke_test DB; delete only this run's tagged records.
   if(cleanupAllowed) try {
@@ -234,6 +298,8 @@ try {
   for(const filename of finalUploadFiles){
     if(!initialUploadFiles.has(filename)&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$/i.test(filename)) await unlink(path.join(uploadDir,filename)).catch(error=>{if(error.code!=='ENOENT'){cleanupFailed=true;console.error('Uploaded fixture image cleanup failed.',error);}});
   }
+  const proofDir=path.join(uploadDir,'payment-proofs');
+  for(const filename of await readdir(proofDir).catch(()=>[])) if(!initialPaymentProofFiles.has(filename)&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$/i.test(filename)) await unlink(path.join(proofDir,filename)).catch(error=>{if(error.code!=='ENOENT'){cleanupFailed=true;console.error('Payment proof cleanup failed.',error);}});
   await pool.end();
   if(smtpStarted)await new Promise(resolve=>smtpServer.close(resolve));
   if(cleanupFailed)process.exitCode=1;

@@ -3,16 +3,23 @@
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { heroImages, editorialImages, socialImages, products, getNewArrivals, getBestSellers, getSaleProducts } from '@/lib/products';
+import { heroImages, editorialImages, socialImages, products } from '@/lib/products';
 import { categories, collections } from '@/lib/categories';
 import { ProductCard } from '@/components/product/product-card';
 import { Rating } from '@/components/product/rating';
 import { useEffect, useState } from 'react';
 
 export default function HomePage() {
-  const newArrivals = getNewArrivals().slice(0, 8);
-  const bestSellers = getBestSellers().slice(0, 4);
-  const saleProducts = getSaleProducts().slice(0, 4);
+  const [storeProducts, setStoreProducts] = useState(products);
+  useEffect(() => {
+    fetch('/api/products')
+      .then((response) => response.ok ? response.json() : null)
+      .then((items) => { if (Array.isArray(items)) setStoreProducts(items); })
+      .catch(() => {});
+  }, []);
+  const newArrivals = storeProducts.filter((product) => product.isNewArrival).slice(0, 8);
+  const bestSellers = storeProducts.filter((product) => product.isBestSeller).slice(0, 4);
+  const saleProducts = storeProducts.filter((product) => product.salePrice != null).slice(0, 4);
   const featuredCollection = collections[0];
 
   return (

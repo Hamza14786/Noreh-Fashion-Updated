@@ -13,6 +13,7 @@ export default function WomenPage() {
       breadcrumb={[{ label: 'Women', href: '/women' }]}
       description="Discover our complete women's collection — from everyday essentials to occasion-ready pieces, crafted with the finest materials."
       products={products}
+      catalogFilter="women"
     />
   );
 }

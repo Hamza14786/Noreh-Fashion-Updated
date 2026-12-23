@@ -2,8 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { collections, collectionMap } from '@/lib/categories';
 import { getProductsByCollection } from '@/lib/products';
-import { ProductCard } from '@/components/product/product-card';
-import { Button } from '@/components/ui/button';
+import { CollectionProducts } from '@/components/shop/collection-products';
 
 export function generateStaticParams() {
   return collections.map((col) => ({ slug: col.slug }));
@@ -57,21 +56,7 @@ export default async function CollectionPage({ params }: { params: Promise<{ slu
           <span>{collection.name}</span>
         </nav>
 
-        {products.length > 0 ? (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
-            {products.map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </div>
-        ) : (
-          <div className="py-20 text-center">
-            <p className="font-display text-2xl mb-2">No products in this collection yet</p>
-            <p className="text-sm text-muted-foreground mb-6">Check back soon for new arrivals.</p>
-            <Button asChild>
-              <Link href="/shop">Browse All Products</Link>
-            </Button>
-          </div>
-        )}
+        <CollectionProducts slug={slug} initialProducts={products} />
       </section>
     </div>
   );

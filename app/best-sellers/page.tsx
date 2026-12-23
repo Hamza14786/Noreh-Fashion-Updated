@@ -14,6 +14,7 @@ export default function BestSellersPage() {
       breadcrumb={[{ label: 'Best Sellers', href: '/best-sellers' }]}
       description="Our most loved pieces, chosen by thousands of customers. Shop the favourites before they're gone."
       products={bestSellers}
+      catalogFilter="best-sellers"
     />
   );
 }

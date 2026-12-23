@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle, ArrowDownToLine, ArrowRight, Box, Check, ChevronDown, Clock3,
+  AlertCircle, ArrowDownToLine, ArrowRight, Box, Check, ChevronDown, Clock3, CreditCard,
   ImagePlus, LayoutDashboard, LoaderCircle, LogOut, Menu, Package, Plus,
   RefreshCw, Search, ShoppingBag, Trash2, X,
 } from 'lucide-react';
@@ -47,11 +47,13 @@ type Order = {
   total: number;
   status: string;
   payment_method: string;
+  payment?: { method: string; status: string; transaction_id?: string; sender_phone?: string; transferred_at?: string; transfer_amount?: number; screenshot?: string | null; reviewer?: string; reviewed_at?: string; rejection_reason?: string | null };
   delivery_method: string;
   created_at: string;
 };
 type Overview = { products: number; orders: number; pending: number; completed: number; recent: Order[] };
-type Section = 'Overview' | 'Products' | 'Orders';
+type Section = 'Overview' | 'Products' | 'Orders' | 'Payment Settings';
+type PaymentSetting = { method: 'easypaisa' | 'jazzcash'; account_number: string; enabled: boolean };
 
 const inputClass = 'mt-1 w-full rounded border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-stone-500 focus:ring-2 focus:ring-stone-200 disabled:bg-stone-100';
 const buttonClass = 'inline-flex items-center justify-center gap-2 rounded px-4 py-2.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50';
@@ -59,6 +61,7 @@ const navItems: { name: Section; icon: typeof LayoutDashboard }[] = [
   { name: 'Overview', icon: LayoutDashboard },
   { name: 'Products', icon: Package },
   { name: 'Orders', icon: ShoppingBag },
+  { name: 'Payment Settings', icon: CreditCard },
 ];
 const orderTransitions: Record<string, string[]> = {
   pending: ['pending', 'processing', 'cancelled'],
@@ -155,6 +158,7 @@ export default function AdminDashboard() {
   const [busyOrder, setBusyOrder] = useState('');
   const [busyProduct, setBusyProduct] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [paymentSettings, setPaymentSettings] = useState<PaymentSetting[]>([]);
 
   const loadDashboard = useCallback(async () => {
     setLoadingData(true);
@@ -168,6 +172,7 @@ export default function AdminDashboard() {
       setOverview(nextOverview);
       setProducts(nextProducts);
       setOrders(nextOrders);
+      setPaymentSettings(await api<PaymentSetting[]>('/api/payment-settings'));
       setAuth('signed-in');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not load dashboard data';
@@ -313,6 +318,25 @@ export default function AdminDashboard() {
     }
   }
 
+  async function reviewPayment(order: Order, status: 'verified' | 'rejected', reason?: string) {
+    setBusyOrder(order.order_number);
+    try {
+      await api(`/api/admin/orders/${encodeURIComponent(order.order_number)}/payment`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, reason }) });
+      flash(`Payment for ${order.order_number} ${status}.`);
+      await loadDashboard();
+      setSelectedOrder(null);
+    } catch (error) { flash(error instanceof Error ? error.message : 'Could not review payment.', 'error'); }
+    finally { setBusyOrder(''); }
+  }
+
+  async function savePaymentSetting(setting: PaymentSetting) {
+    try {
+      const saved = await api<PaymentSetting>('/api/payment-settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method: setting.method, accountNumber: setting.account_number, enabled: setting.enabled }) });
+      setPaymentSettings(current => current.map(item => item.method === saved.method ? saved : item));
+      flash(`${saved.method === 'easypaisa' ? 'EasyPaisa' : 'JazzCash'} settings saved.`);
+    } catch (error) { flash(error instanceof Error ? error.message : 'Could not save payment settings.', 'error'); }
+  }
+
   if (auth === 'checking') return <div className="flex min-h-screen items-center justify-center bg-[#f6f5f2]"><LoadingMark label="Checking your admin session"/></div>;
 
   if (auth === 'signed-out') return <main className="flex min-h-screen items-center justify-center bg-[#f4f1eb] px-4 py-10">
@@ -352,12 +376,13 @@ export default function AdminDashboard() {
           {section === 'Overview' && <OverviewPanel overview={overview} orders={orders} lowStockCount={lowStockCount} loading={loadingData} onOpenOrder={setSelectedOrder} onStatus={updateOrder} busyOrder={busyOrder} onSection={setSection}/>}
           {section === 'Products' && <ProductsPanel products={filteredProducts} query={query} onQuery={setQuery} onAdd={() => setEditor(blankProduct())} onEdit={setEditor} onDelete={removeProduct} onStock={saveStock} busyProduct={busyProduct} loading={loadingData}/>}
           {section === 'Orders' && <OrdersPanel orders={orders} onOpen={setSelectedOrder} onStatus={updateOrder} busyOrder={busyOrder}/>}
+          {section === 'Payment Settings' && <PaymentSettingsPanel key={paymentSettings.length} settings={paymentSettings} onSave={savePaymentSetting}/>}
         </>}
       </main>
     </div>
 
     {editor && <ProductEditor key={editor.id || 'new-product'} initial={editor} saving={saving} onClose={() => setEditor(null)} onSave={saveProduct} onError={message => flash(message, 'error')}/>}
-    {selectedOrder && <OrderDetails order={selectedOrder} busy={busyOrder === selectedOrder.order_number} onClose={() => setSelectedOrder(null)} onStatus={status => void updateOrder(selectedOrder, status)} onRetryNotification={() => void retryNotification(selectedOrder)}/>}
+    {selectedOrder && <OrderDetails order={selectedOrder} busy={busyOrder === selectedOrder.order_number} onClose={() => setSelectedOrder(null)} onStatus={status => void updateOrder(selectedOrder, status)} onRetryNotification={() => void retryNotification(selectedOrder)} onReview={(status, reason) => void reviewPayment(selectedOrder, status, reason)}/>}
   </div>;
 }
 
@@ -529,8 +554,14 @@ function ProductEditor({ initial, saving, onClose, onSave, onError }: { initial:
 
 function OrdersPanel({ orders, onOpen, onStatus, busyOrder }: { orders: Order[]; onOpen: (order: Order) => void; onStatus: (order: Order, status: string) => void; busyOrder: string }) {
   const [query, setQuery] = useState('');
-  const filtered = orders.filter(order => [order.order_number, order.customer?.name, order.customer?.email, order.status].some(value => value?.toLowerCase().includes(query.toLowerCase())));
-  return <section className="space-y-4"><div><h2 className="font-display text-2xl">Orders</h2><p className="mt-1 text-sm text-stone-500">Review customer details, totals and fulfillment status.</p></div><div className="relative border border-stone-200 bg-white p-3"><Search size={16} className="absolute left-6 top-6 text-stone-400"/><input className={`${inputClass} mt-0 pl-9`} aria-label="Search orders" placeholder="Search order number or customer" value={query} onChange={event => setQuery(event.target.value)}/></div><div className="overflow-hidden border border-stone-200 bg-white">{filtered.length ? <OrderTable orders={filtered} onOpen={onOpen} onStatus={onStatus} busyOrder={busyOrder}/> : <EmptyState title={query ? 'No matching orders' : 'No orders yet'} message={query ? 'Try another order number or customer.' : 'New customer orders will appear here.'}/>}</div></section>;
+  const [paymentFilter, setPaymentFilter] = useState('all');
+  const filtered = orders.filter(order => [order.order_number, order.customer?.name, order.customer?.email, order.status, order.payment?.transaction_id, order.payment?.status].some(value => value?.toLowerCase().includes(query.toLowerCase())) && (paymentFilter === 'all' || order.payment?.status === paymentFilter));
+  return <section className="space-y-4"><div><h2 className="font-display text-2xl">Orders</h2><p className="mt-1 text-sm text-stone-500">Review customer details, totals, fulfillment and separate payment status.</p></div><div className="grid gap-3 border border-stone-200 bg-white p-3 sm:grid-cols-[1fr_220px]"><div className="relative"><Search size={16} className="absolute left-3 top-3 text-stone-400"/><input className={`${inputClass} mt-0 pl-9`} aria-label="Search orders" placeholder="Search order, customer or transaction ID" value={query} onChange={event => setQuery(event.target.value)}/></div><select aria-label="Filter by payment status" className={`${inputClass} mt-0`} value={paymentFilter} onChange={event => setPaymentFilter(event.target.value)}><option value="all">All payment statuses</option><option value="pending">Payment pending</option><option value="verified">Payment verified</option><option value="rejected">Payment rejected</option><option value="unpaid">COD unpaid</option></select></div><div className="overflow-hidden border border-stone-200 bg-white">{filtered.length ? <OrderTable orders={filtered} onOpen={onOpen} onStatus={onStatus} busyOrder={busyOrder}/> : <EmptyState title={query || paymentFilter !== 'all' ? 'No matching orders' : 'No orders yet'} message="Adjust your search or payment filter."/>}</div></section>;
+}
+
+function PaymentSettingsPanel({ settings, onSave }: { settings: PaymentSetting[]; onSave: (setting: PaymentSetting) => void }) {
+  const [draft, setDraft] = useState<PaymentSetting[]>(settings);
+  return <section className="max-w-3xl space-y-4"><div><h2 className="font-display text-2xl">Payment Settings</h2><p className="mt-1 text-sm text-stone-500">Configure manual mobile wallet transfers. These settings do not connect to a payment gateway.</p></div>{draft.map(item => <article key={item.method} className="space-y-4 border border-stone-200 bg-white p-5 sm:p-6"><div className="flex items-center justify-between gap-3"><h3 className="font-display text-xl capitalize">{item.method === 'easypaisa' ? 'EasyPaisa' : 'JazzCash'}</h3><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={item.enabled} onChange={event => setDraft(current => current.map(row => row.method === item.method ? { ...row, enabled: event.target.checked } : row))}/>Enabled</label></div><Field label="Receiving account number"><input className={inputClass} inputMode="tel" maxLength={40} value={item.account_number} onChange={event => setDraft(current => current.map(row => row.method === item.method ? { ...row, account_number: event.target.value } : row))}/></Field><button type="button" className={`${buttonClass} bg-stone-900 text-white`} onClick={() => onSave(item)}>Save settings</button></article>)}</section>;
 }
 
 function OrderTable({ orders, onOpen, onStatus, busyOrder, compact = false }: { orders: Order[]; onOpen: (order: Order) => void; onStatus: (order: Order, status: string) => void; busyOrder: string; compact?: boolean }) {
@@ -550,10 +581,11 @@ function StatusSelect({ order, onStatus, busy }: { order: Order; onStatus: (orde
   return <label className="relative inline-flex items-center"><span className="sr-only">Status for order {order.order_number}</span><select disabled={busy} value={order.status} onChange={event => onStatus(order, event.target.value)} className={`appearance-none rounded-full border py-1.5 pl-3 pr-8 text-xs font-medium capitalize outline-none focus:ring-2 focus:ring-stone-300 disabled:opacity-60 ${statusColor(order.status)}`}>{(orderTransitions[order.status] || [order.status]).map(status => <option key={status} value={status}>{status}</option>)}</select><ChevronDown size={13} className="pointer-events-none absolute right-2"/>{busy && <LoaderCircle size={13} className="absolute -right-5 animate-spin"/>}</label>;
 }
 
-function OrderDetails({ order, busy, onClose, onStatus, onRetryNotification }: { order: Order; busy: boolean; onClose: () => void; onStatus: (status: string) => void; onRetryNotification: () => void }) {
+function OrderDetails({ order, busy, onClose, onStatus, onRetryNotification, onReview }: { order: Order; busy: boolean; onClose: () => void; onStatus: (status: string) => void; onRetryNotification: () => void; onReview: (status: 'verified' | 'rejected', reason?: string) => void }) {
   return <div className="fixed inset-0 z-50 overflow-y-auto bg-black/45 p-3 sm:p-6" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}><section role="dialog" aria-modal="true" aria-labelledby="order-details-title" className="mx-auto my-4 max-w-3xl border border-stone-200 bg-[#fbfaf8] shadow-xl sm:my-10">
     <header className="flex items-start justify-between border-b border-stone-200 px-5 py-4 sm:px-7"><div><p className="text-[10px] uppercase tracking-[.2em] text-stone-500">Order details</p><h2 id="order-details-title" className="mt-1 font-display text-2xl">{order.order_number}</h2><p className="mt-1 text-xs text-stone-500">Placed {dateLabel(order.created_at)}</p></div><button onClick={onClose} className="rounded p-2 text-stone-500 hover:bg-stone-200" aria-label="Close order details"><X size={20}/></button></header>
-    <div className="grid gap-6 p-5 sm:p-7 md:grid-cols-2"><div className="space-y-5"><section><h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Customer</h3><p className="mt-2 font-medium">{order.customer?.name || '—'}</p><p className="mt-1 text-sm text-stone-600">{order.customer?.email || '—'}</p><p className="mt-1 text-sm text-stone-600">{order.customer?.phone || '—'}</p></section><section><h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Shipping address</h3><p className="mt-2 text-sm leading-6 text-stone-700">{order.shipping?.address}<br/>{order.shipping?.city} {order.shipping?.postal}<br/>{order.shipping?.country}</p></section><section><h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Fulfillment</h3><p className="mt-2 text-sm capitalize">{order.delivery_method || 'standard'} delivery</p><p className="mt-1 text-sm capitalize">Payment: {order.payment_method || '—'}</p></section></div>
+    <div className="grid gap-6 p-5 sm:p-7 md:grid-cols-2"><div className="space-y-5"><section><h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Customer</h3><p className="mt-2 font-medium">{order.customer?.name || '—'}</p><p className="mt-1 text-sm text-stone-600">{order.customer?.email || '—'}</p><p className="mt-1 text-sm text-stone-600">{order.customer?.phone || '—'}</p></section><section><h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Shipping address</h3><p className="mt-2 text-sm leading-6 text-stone-700">{order.shipping?.address}<br/>{order.shipping?.city} {order.shipping?.postal}<br/>{order.shipping?.country}</p></section><section><h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Fulfillment</h3><p className="mt-2 text-sm capitalize">{order.delivery_method || 'standard'} delivery</p><p className="mt-1 text-sm capitalize">Method: {order.payment_method || '—'}</p><p className="mt-1 text-sm capitalize">Payment status: {order.payment?.status || 'unpaid'}</p></section>
+      {order.payment?.method && order.payment.method !== 'cod' && <section className="space-y-2 border border-stone-200 bg-white p-4"><h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Wallet transfer</h3><p className="text-sm">Transaction ID: <span className="font-medium">{order.payment.transaction_id}</span></p><p className="text-sm">Sender phone: {order.payment.sender_phone}</p><p className="text-sm">Transferred: {order.payment.transferred_at ? dateLabel(order.payment.transferred_at) : '—'}</p><p className="text-sm">Amount sent: {money(order.payment.transfer_amount || 0)}</p>{order.payment.rejection_reason && <p className="text-sm text-red-700">Rejection reason: {order.payment.rejection_reason}</p>}{order.payment.screenshot && <a href={order.payment.screenshot} target="_blank" rel="noreferrer" className="block"><Image src={order.payment.screenshot} alt="Customer payment screenshot" width={1200} height={1200} unoptimized className="max-h-72 w-full rounded border border-stone-200 object-contain"/><span className="mt-1 block text-xs underline">Open payment screenshot</span></a>}{order.payment.status === 'pending' && <div className="flex flex-wrap gap-2 pt-2"><button type="button" disabled={busy} onClick={() => onReview('verified')} className={`${buttonClass} bg-emerald-700 text-white`}>Verify payment</button><button type="button" disabled={busy} onClick={() => { const reason = window.prompt('Reason for rejecting this payment?'); if (reason?.trim()) onReview('rejected', reason.trim()); }} className={`${buttonClass} border border-red-300 bg-white text-red-800`}>Reject payment</button></div>}</section>}</div>
       <div><h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Items ({order.items?.length || 0})</h3><div className="mt-2 divide-y divide-stone-200 border-y border-stone-200">{order.items?.map((item, index) => <div key={`${item.productId}-${index}`} className="flex gap-3 py-3 text-sm"><div className="relative h-16 w-12 shrink-0 overflow-hidden bg-stone-100">{item.image && <Image src={item.image} alt={item.name} fill sizes="48px" className="object-cover" unoptimized/>}</div><div className="min-w-0 flex-1"><p className="font-medium">{item.name}</p><p className="mt-1 text-xs text-stone-500">SKU: {item.sku || '—'}</p><p className="mt-1 text-xs text-stone-600">Size: {item.size || '—'} · Color: {item.color || '—'} · Qty: {item.quantity}</p><p className="mt-1 text-xs text-stone-500">{money(item.unitPrice)} each</p></div><p className="whitespace-nowrap font-medium">{money(item.lineTotal)}</p></div>)}</div><dl className="mt-4 space-y-2 text-sm"><div className="flex justify-between"><dt className="text-stone-500">Subtotal</dt><dd>{money(order.subtotal)}</dd></div><div className="flex justify-between"><dt className="text-stone-500">Shipping</dt><dd>{money(order.shipping_total)}</dd></div>{order.tax > 0 && <div className="flex justify-between"><dt className="text-stone-500">Tax</dt><dd>{money(order.tax)}</dd></div>}<div className="flex justify-between border-t border-stone-200 pt-3 text-base font-semibold"><dt>Total</dt><dd>{money(order.total)}</dd></div></dl></div>
     </div>
     <footer className="flex flex-col gap-3 border-t border-stone-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7"><div className="flex flex-wrap items-center gap-3"><span className="text-xs uppercase tracking-wide text-stone-500">Update status</span><StatusSelect order={order} onStatus={(_, status) => onStatus(status)} busy={busy}/></div><div className="flex flex-wrap justify-end gap-2"><button onClick={onRetryNotification} disabled={busy} className={`${buttonClass} border border-stone-300 bg-white text-stone-700 hover:bg-stone-50`}><RefreshCw size={15}/>Retry email</button><button onClick={onClose} className={`${buttonClass} bg-stone-900 text-white hover:bg-stone-700`}>Done</button></div></footer>

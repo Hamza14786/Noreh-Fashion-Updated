@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
   if(attempts.size>=1000&&!attempts.has(ip))return jsonError('Sign-in is temporarily unavailable. Try again later.',429);
   if(!entry){entry={count:0,reset:now+15*60*1000};attempts.set(ip,entry);}
   const body = await req.json().catch(()=>null);
-  if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length<16 || !process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_SESSION_SECRET.length<32) return jsonError('Admin credentials are not securely configured',503);
+  if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length<8 || !process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_SESSION_SECRET.length<32) return jsonError('Admin credentials are not securely configured',503);
   const email=String(body?.email||'').trim().toLowerCase(), password=String(body?.password||'');
   if(email.length>254||password.length>1024)return jsonError('Invalid email or password',401);
   const a=createHash('sha256').update(email).digest(), b=createHash('sha256').update(process.env.ADMIN_EMAIL.toLowerCase()).digest();

@@ -60,7 +60,11 @@ function shippingHtml(payload: NotificationPayload) {
 }
 
 function paymentLabel(method: string) {
-  return method === 'cod' ? 'Cash on Delivery' : method;
+  return method === 'cod' ? 'Cash on Delivery' : method === 'easypaisa' ? 'EasyPaisa (manual transfer; verification pending)' : method === 'jazzcash' ? 'JazzCash (manual transfer; verification pending)' : method;
+}
+
+function paymentNote(method: string) {
+  return method === 'cod' ? 'Payment is due in cash when your order is delivered.' : 'Your mobile wallet transfer is awaiting manual verification. The order is not marked paid until verified by our team.';
 }
 
 /** Delivers queued administrator and customer messages without rolling back a placed order. */
@@ -142,9 +146,9 @@ export async function deliverOrderNotification(orderNumber: string) {
             `Delivery address: ${shippingText(payload)}`,
             `Contact phone: ${payload.customer.phone || 'Not provided'}`,
             `Payment method: ${paymentLabel(payload.paymentMethod)}`,
-            'Payment is due in cash when your order is delivered.',
+            paymentNote(payload.paymentMethod),
           ].join('\n'),
-          html: `<h1>Thank you for your order</h1><p>Hello ${escapeHtml(payload.customer.name)}, your Noreh.pk order <strong>${escapeHtml(payload.orderNumber)}</strong> is confirmed.</p><h2>Items</h2><ul>${itemsHtml}</ul><p>${totals.map(escapeHtml).join('<br>')}</p><p><strong>Delivery method:</strong> ${escapeHtml(payload.deliveryMethod)}<br><strong>Delivery address:</strong> ${shippingHtml(payload)}<br><strong>Contact phone:</strong> ${escapeHtml(payload.customer.phone || 'Not provided')}<br><strong>Payment method:</strong> ${escapeHtml(paymentLabel(payload.paymentMethod))}<br>Payment is due in cash when your order is delivered.</p>`,
+          html: `<h1>Thank you for your order</h1><p>Hello ${escapeHtml(payload.customer.name)}, your Noreh.pk order <strong>${escapeHtml(payload.orderNumber)}</strong> is confirmed.</p><h2>Items</h2><ul>${itemsHtml}</ul><p>${totals.map(escapeHtml).join('<br>')}</p><p><strong>Delivery method:</strong> ${escapeHtml(payload.deliveryMethod)}<br><strong>Delivery address:</strong> ${shippingHtml(payload)}<br><strong>Contact phone:</strong> ${escapeHtml(payload.customer.phone || 'Not provided')}<br><strong>Payment method:</strong> ${escapeHtml(paymentLabel(payload.paymentMethod))}<br>${escapeHtml(paymentNote(payload.paymentMethod))}</p>`,
         });
         await client.query('UPDATE order_notifications SET customer_sent_at=now(),customer_attempts=customer_attempts+1,customer_last_error=NULL WHERE order_number=$1', [orderNumber]);
         customerSent = true;
